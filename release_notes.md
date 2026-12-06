@@ -1,12 +1,6 @@
-### 🚀 AutoCam v0.0.21: Viewport Clipping Fix for Crop Mode & Responsive Chrome
+### 🚀 AutoCam v0.0.22: Clean Microphone Names in Dropdown
 
-AutoCam v0.0.21 fixes a rendering issue where `Crop (Fill)` (`ContentFit::Cover`) could overflow the video viewport and paint over the top title bar and bottom toolbar when resizing the window.
-
-#### 🔧 What's Fixed in v0.0.21:
-- **Strict Viewport Clipping (`.clip(true)`)**:
-  - The main camera viewport now strictly clips its contents to its exact layout bounds, preventing zoomed/cropped video frames from bleeding over the top title bar or bottom toolbar.
-- **Accurate 2-Row Toolbar Chrome Calculation**:
-  - Updated `SnapWindowToAspect` and `Lock Window Aspect Ratio` height math to account for the 2-row wrapped toolbar when window width is below `540px`.
+AutoCam v0.0.22 removes redundant `"Microphone (...)"` / `"Microphone Array (...)"` OS prefixes from the audio device selector so the actual device name (e.g., `NVIDIA Broadcast`, `FHD Camera`, `HyperX...`) is immediately readable.
 
 ---
 

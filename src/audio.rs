@@ -6,14 +6,35 @@ pub struct AudioDeviceInfo {
 
 impl std::fmt::Display for AudioDeviceInfo {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let mut chars = self.name.chars();
-        let truncated: String = chars.by_ref().take(18).collect();
+        let cleaned = clean_audio_device_name(&self.name);
+        let mut chars = cleaned.chars();
+        let truncated: String = chars.by_ref().take(20).collect();
         if chars.next().is_some() {
             write!(f, "{}…", truncated.trim_end())
         } else {
-            write!(f, "{}", self.name)
+            write!(f, "{}", cleaned)
         }
     }
+}
+
+/// Strips redundant OS prefixes like "Microphone (...)" or "Microphone Array (...)"
+/// so the actual hardware name is immediately readable in compact dropdowns.
+fn clean_audio_device_name(name: &str) -> &str {
+    let trimmed = name.trim();
+    for prefix in [
+        "Microphone Array (",
+        "Microphone (",
+        "Headset Microphone (",
+        "ไมโครโฟน (",
+    ] {
+        if let Some(rest) = trimmed.strip_prefix(prefix) {
+            if let Some(inner) = rest.strip_suffix(')') {
+                return inner.trim();
+            }
+            return rest.trim();
+        }
+    }
+    trimmed
 }
 
 pub fn query_audio_input_devices() -> Vec<AudioDeviceInfo> {
