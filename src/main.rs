@@ -300,6 +300,13 @@ pub enum CameraSettingsMode {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolbarPopover {
+    None,
+    Optics,
+    View,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolbarButtonKind {
     Snapshot,
     Record,
@@ -489,6 +496,7 @@ pub struct AutoCamApp {
     aspect_ratio: AspectRatioMode,
     apply_aspect_to_output: bool,
     main_window_size: iced::Size,
+    active_toolbar_popover: ToolbarPopover,
 }
 
 #[derive(Debug, Clone)]
@@ -618,6 +626,8 @@ pub enum Message {
     ToggleApplyAspectToOutput,
     SnapWindowToAspect,
     WindowResized(window::Id, iced::Size),
+    ToggleToolbarPopover(ToolbarPopover),
+    CloseToolbarPopover,
 
     // Notification & Feedback Messages
     ToggleToastEnabled,
@@ -980,6 +990,7 @@ impl AutoCamApp {
             aspect_ratio,
             apply_aspect_to_output,
             main_window_size: iced::Size::new(960.0, 600.0),
+            active_toolbar_popover: ToolbarPopover::None,
         };
 
         (app, open_task.map(Message::MainWindowOpened))
@@ -2449,6 +2460,9 @@ impl AutoCamApp {
             Message::WindowResized(id, size) => {
                 if Some(id) == self.main_window_id {
                     self.main_window_size = size;
+                    if size.width >= 780.0 {
+                        self.active_toolbar_popover = ToolbarPopover::None;
+                    }
                     if self.keep_aspect_ratio && !self.is_fullscreen && !self.is_pip {
                         let ratio = self.aspect_ratio.ratio().unwrap_or_else(|| {
                             if let Some(ref f) = self.latest_frame {
@@ -2457,13 +2471,27 @@ impl AutoCamApp {
                                 16.0 / 9.0
                             }
                         });
-                        let chrome_h = if size.width < 540.0 { 112.0 } else { 80.0 };
+                        let chrome_h = 80.0;
                         let target_h = (size.width / ratio + chrome_h).max(260.0);
                         if (size.height - target_h).abs() > 4.0 {
                             return window::resize(id, iced::Size::new(size.width, target_h));
                         }
                     }
                 }
+                Task::none()
+            }
+
+            Message::ToggleToolbarPopover(pop) => {
+                if self.active_toolbar_popover == pop {
+                    self.active_toolbar_popover = ToolbarPopover::None;
+                } else {
+                    self.active_toolbar_popover = pop;
+                }
+                Task::none()
+            }
+
+            Message::CloseToolbarPopover => {
+                self.active_toolbar_popover = ToolbarPopover::None;
                 Task::none()
             }
 
@@ -2512,15 +2540,21 @@ impl AutoCamApp {
         let show_brand_text = win_w >= 720.0;
         let show_title_dividers = win_w >= 680.0;
         let show_refresh_btn = win_w >= 460.0;
-        let show_mic_picker = win_w >= 760.0;
+        let show_mic_picker = win_w >= 540.0;
         let cam_picker_w = if win_w >= 860.0 {
             155.0
-        } else if win_w >= 620.0 {
+        } else if win_w >= 680.0 {
             125.0
         } else {
-            105.0
+            100.0
         };
-        let mic_picker_w = if win_w >= 860.0 { 155.0 } else { 125.0 };
+        let mic_picker_w = if win_w >= 860.0 {
+            155.0
+        } else if win_w >= 680.0 {
+            125.0
+        } else {
+            95.0
+        };
 
         let mut title_items: Vec<Element<'_, Message>> = Vec::new();
         title_items.push(app_logo.into());
@@ -2963,6 +2997,190 @@ impl AutoCamApp {
             viewport_stack = viewport_stack.push(toast);
         }
 
+        // Toolbar Category Dropdown Popover (when compact/narrow)
+        if self.active_toolbar_popover != ToolbarPopover::None {
+            let popover_card: Element<'_, Message> = match self.active_toolbar_popover {
+                ToolbarPopover::Optics => {
+                    container(
+                        column![
+                            row![
+                                text("Optics & Transform").size(11).color(theme::color_text_muted()),
+                                Space::new().width(Fill),
+                                button(text("×").size(12).color(theme::color_text_muted()))
+                                    .on_press(Message::CloseToolbarPopover)
+                                    .style(theme::clean_button_style(false, false))
+                                    .padding([1, 6]),
+                            ]
+                            .align_y(Alignment::Center),
+                            row![
+                                text("Rotate:").size(11).color(theme::color_text()),
+                                Space::new().width(Fill),
+                                button(text("0°").size(10))
+                                    .on_press(Message::SetRotation(0))
+                                    .style(theme::clean_button_style(self.rotation_deg == 0, false))
+                                    .padding([3, 7]),
+                                button(text("90°").size(10))
+                                    .on_press(Message::SetRotation(90))
+                                    .style(theme::clean_button_style(self.rotation_deg == 90, false))
+                                    .padding([3, 7]),
+                                button(text("180°").size(10))
+                                    .on_press(Message::SetRotation(180))
+                                    .style(theme::clean_button_style(self.rotation_deg == 180, false))
+                                    .padding([3, 7]),
+                                button(text("270°").size(10))
+                                    .on_press(Message::SetRotation(270))
+                                    .style(theme::clean_button_style(self.rotation_deg == 270, false))
+                                    .padding([3, 7]),
+                            ]
+                            .spacing(4)
+                            .align_y(Alignment::Center),
+                            row![
+                                text("Zoom:").size(11).color(theme::color_text()),
+                                Space::new().width(Fill),
+                                render_icon_btn(
+                                    icons::ICON_ZOOM_OUT,
+                                    "Zoom Out [-]",
+                                    Message::ZoomOut,
+                                    false,
+                                    false,
+                                    tooltip::Position::Top,
+                                ),
+                                text(format!("{:.1}x", self.zoom_level)).size(11).color(theme::color_text()),
+                                render_icon_btn(
+                                    icons::ICON_ZOOM_IN,
+                                    "Zoom In [=]",
+                                    Message::ZoomIn,
+                                    false,
+                                    false,
+                                    tooltip::Position::Top,
+                                ),
+                            ]
+                            .spacing(4)
+                            .align_y(Alignment::Center),
+                            row![
+                                button(text(if self.auto_focus { "Auto Focus: ON" } else { "Auto Focus: OFF" }).size(10))
+                                    .on_press(Message::ToggleAutoFocus)
+                                    .style(theme::clean_button_style(self.auto_focus, false))
+                                    .padding([4, 8])
+                                    .width(Fill),
+                                button(text(if self.auto_ev { "Auto EV: ON" } else { "Auto EV: OFF" }).size(10))
+                                    .on_press(Message::ToggleAutoEv)
+                                    .style(theme::clean_button_style(self.auto_ev, false))
+                                    .padding([4, 8])
+                                    .width(Fill),
+                            ]
+                            .spacing(6),
+                        ]
+                        .spacing(8),
+                    )
+                    .width(Length::Fixed(270.0))
+                    .padding([10, 12])
+                    .style(theme::controls_panel_style)
+                    .into()
+                }
+                ToolbarPopover::View => {
+                    container(
+                        column![
+                            row![
+                                text("View & Framing").size(11).color(theme::color_text_muted()),
+                                Space::new().width(Fill),
+                                button(text("×").size(12).color(theme::color_text_muted()))
+                                    .on_press(Message::CloseToolbarPopover)
+                                    .style(theme::clean_button_style(false, false))
+                                    .padding([1, 6]),
+                            ]
+                            .align_y(Alignment::Center),
+                            row![
+                                text("Aspect:").size(11).color(theme::color_text()),
+                                Space::new().width(Fill),
+                                button(text("Native").size(10))
+                                    .on_press(Message::SetAspectRatio(AspectRatioMode::Native))
+                                    .style(theme::clean_button_style(self.aspect_ratio == AspectRatioMode::Native, false))
+                                    .padding([3, 6]),
+                                button(text("16:9").size(10))
+                                    .on_press(Message::SetAspectRatio(AspectRatioMode::Ratio16x9))
+                                    .style(theme::clean_button_style(self.aspect_ratio == AspectRatioMode::Ratio16x9, false))
+                                    .padding([3, 6]),
+                                button(text("4:3").size(10))
+                                    .on_press(Message::SetAspectRatio(AspectRatioMode::Ratio4x3))
+                                    .style(theme::clean_button_style(self.aspect_ratio == AspectRatioMode::Ratio4x3, false))
+                                    .padding([3, 6]),
+                                button(text("1:1").size(10))
+                                    .on_press(Message::SetAspectRatio(AspectRatioMode::Ratio1x1))
+                                    .style(theme::clean_button_style(self.aspect_ratio == AspectRatioMode::Ratio1x1, false))
+                                    .padding([3, 6]),
+                                button(text("9:16").size(10))
+                                    .on_press(Message::SetAspectRatio(AspectRatioMode::Ratio9x16))
+                                    .style(theme::clean_button_style(self.aspect_ratio == AspectRatioMode::Ratio9x16, false))
+                                    .padding([3, 6]),
+                                button(text("21:9").size(10))
+                                    .on_press(Message::SetAspectRatio(AspectRatioMode::Ratio21x9))
+                                    .style(theme::clean_button_style(self.aspect_ratio == AspectRatioMode::Ratio21x9, false))
+                                    .padding([3, 6]),
+                            ]
+                            .spacing(3)
+                            .align_y(Alignment::Center),
+                            row![
+                                text("Scale:").size(11).color(theme::color_text()),
+                                Space::new().width(Fill),
+                                button(text("Adaptive").size(10))
+                                    .on_press(Message::SetFitMode(FitMode::Adaptive))
+                                    .style(theme::clean_button_style(self.fit_mode == FitMode::Adaptive, false))
+                                    .padding([3, 8]),
+                                button(text("Crop").size(10))
+                                    .on_press(Message::SetFitMode(FitMode::Crop))
+                                    .style(theme::clean_button_style(self.fit_mode == FitMode::Crop, false))
+                                    .padding([3, 8]),
+                                button(text("Stretch").size(10))
+                                    .on_press(Message::SetFitMode(FitMode::Stretch))
+                                    .style(theme::clean_button_style(self.fit_mode == FitMode::Stretch, false))
+                                    .padding([3, 8]),
+                            ]
+                            .spacing(4)
+                            .align_y(Alignment::Center),
+                            row![
+                                button(text(self.grid_mode.label()).size(10))
+                                    .on_press(Message::CycleGridMode)
+                                    .style(theme::clean_button_style(self.grid_mode != GridMode::Off, false))
+                                    .padding([4, 8])
+                                    .width(Fill),
+                                button(text(if self.face_detection { "Face HUD: ON" } else { "Face HUD: OFF" }).size(10))
+                                    .on_press(Message::ToggleFaceDetection)
+                                    .style(theme::clean_button_style(self.face_detection, false))
+                                    .padding([4, 8])
+                                    .width(Fill),
+                                button(text(if self.is_fullscreen { "Exit Full" } else { "Fullscreen" }).size(10))
+                                    .on_press(Message::ToggleFullscreen)
+                                    .style(theme::clean_button_style(self.is_fullscreen, false))
+                                    .padding([4, 8]),
+                            ]
+                            .spacing(4),
+                        ]
+                        .spacing(8),
+                    )
+                    .width(Length::Fixed(315.0))
+                    .padding([10, 12])
+                    .style(theme::controls_panel_style)
+                    .into()
+                }
+                ToolbarPopover::None => Space::new().into(),
+            };
+
+            let backdrop = mouse_area(
+                container(
+                    container(mouse_area(popover_card))
+                        .padding(8),
+                )
+                .align_x(Alignment::Center)
+                .align_y(Alignment::End)
+                .width(Fill)
+                .height(Fill),
+            )
+            .on_press(Message::CloseToolbarPopover);
+
+            viewport_stack = viewport_stack.push(backdrop);
+        }
+
         let video_viewport = container(viewport_stack)
             .style(theme::video_viewport_style)
             .width(Fill)
@@ -3064,12 +3282,10 @@ impl AutoCamApp {
         )
         .into();
 
-        let show_tb_dividers = win_w >= 680.0;
-        let show_rotate_label = win_w >= 760.0;
-        let show_zoom_label = win_w >= 720.0;
-        let show_fit_label = win_w >= 880.0;
-        let show_aspect_label = win_w >= 640.0;
-        let wrap_toolbar = win_w < 540.0;
+        let compact_toolbar = win_w < 780.0;
+        let show_tb_dividers = win_w >= 640.0;
+        let show_fit_label = win_w >= 920.0;
+        let show_aspect_label = win_w >= 840.0;
 
         let mut toolbar_items: Vec<Element<'_, Message>> = Vec::new();
 
@@ -3089,12 +3305,12 @@ impl AutoCamApp {
         }
         if show_tb_dividers
             && (self.toolbar_visibility.show_record || self.toolbar_visibility.show_snapshot)
-            && (self.toolbar_visibility.show_flip || self.toolbar_visibility.show_freeze || self.toolbar_visibility.show_rotate)
+            && (self.toolbar_visibility.show_flip || self.toolbar_visibility.show_freeze)
         {
             toolbar_items.push(toolbar_divider());
         }
 
-        // Group 2: Camera Stream & Orientation
+        // Group 2: Core Live Controls
         if self.toolbar_visibility.show_flip {
             toolbar_items.push(render_icon_btn(
                 icons::ICON_FLIP,
@@ -3115,8 +3331,74 @@ impl AutoCamApp {
                 tooltip::Position::Top,
             ));
         }
-        if self.toolbar_visibility.show_rotate {
-            if show_rotate_label {
+
+        if compact_toolbar {
+            // Compact Mode: Group Optics & View controls into sleek category dropdown buttons (1 single row!)
+            if show_tb_dividers {
+                toolbar_items.push(toolbar_divider());
+            }
+            let optics_active = self.active_toolbar_popover == ToolbarPopover::Optics
+                || self.rotation_deg > 0
+                || (self.zoom_level - 1.0).abs() > 0.05
+                || self.auto_focus
+                || self.auto_ev;
+            let optics_btn = tooltip(
+                button(
+                    row![
+                        render_svg(icons::ICON_ZOOM_IN, 15.0, optics_active, false),
+                        if win_w >= 540.0 {
+                            Element::from(text("Optics ▾").size(11).color(theme::color_text()))
+                        } else {
+                            Element::from(text("▾").size(10).color(theme::color_text_muted()))
+                        },
+                    ]
+                    .spacing(3)
+                    .align_y(Alignment::Center),
+                )
+                .on_press(Message::ToggleToolbarPopover(ToolbarPopover::Optics))
+                .style(theme::clean_button_style(optics_active, false))
+                .padding([4, 7]),
+                container(text("Optics & Transform (Rotate, Zoom, Focus, EV)").size(11))
+                    .padding([4, 8])
+                    .style(theme::tooltip_style),
+                tooltip::Position::Top,
+            );
+            toolbar_items.push(optics_btn.into());
+
+            let view_active = self.active_toolbar_popover == ToolbarPopover::View
+                || self.aspect_ratio != AspectRatioMode::Native
+                || self.fit_mode != FitMode::Adaptive
+                || self.grid_mode != GridMode::Off
+                || self.face_detection
+                || self.is_fullscreen;
+            let view_label = if self.aspect_ratio != AspectRatioMode::Native {
+                format!("{} ▾", self.aspect_ratio.short_label())
+            } else if win_w >= 540.0 {
+                "View ▾".to_string()
+            } else {
+                "▾".to_string()
+            };
+            let view_btn = tooltip(
+                button(
+                    row![
+                        render_svg(icons::ICON_ASPECT_RATIO, 15.0, view_active, false),
+                        text(view_label).size(11).color(theme::color_text()),
+                    ]
+                    .spacing(3)
+                    .align_y(Alignment::Center),
+                )
+                .on_press(Message::ToggleToolbarPopover(ToolbarPopover::View))
+                .style(theme::clean_button_style(view_active, false))
+                .padding([4, 7]),
+                container(text("View & Framing (Aspect Ratio, Scaling, Grid, Face HUD, Fullscreen)").size(11))
+                    .padding([4, 8])
+                    .style(theme::tooltip_style),
+                tooltip::Position::Top,
+            );
+            toolbar_items.push(view_btn.into());
+        } else {
+            // Wide Desktop Mode: Show all individual buttons directly on the 1-row toolbar
+            if self.toolbar_visibility.show_rotate {
                 toolbar_items.push(tooltip(
                     button(
                         row![
@@ -3134,27 +3416,15 @@ impl AutoCamApp {
                         .style(theme::tooltip_style),
                     tooltip::Position::Top,
                 ).into());
-            } else {
-                toolbar_items.push(render_icon_btn(
-                    icons::ICON_ROTATE,
-                    "Rotate 90° [R]",
-                    Message::RotateNext,
-                    self.rotation_deg > 0,
-                    false,
-                    tooltip::Position::Top,
-                ));
             }
-        }
-        if show_tb_dividers
-            && (self.toolbar_visibility.show_flip || self.toolbar_visibility.show_freeze || self.toolbar_visibility.show_rotate)
-            && (self.toolbar_visibility.show_zoom || self.toolbar_visibility.show_focus || self.toolbar_visibility.show_ev)
-        {
-            toolbar_items.push(toolbar_divider());
-        }
+            if show_tb_dividers
+                && (self.toolbar_visibility.show_flip || self.toolbar_visibility.show_freeze || self.toolbar_visibility.show_rotate)
+                && (self.toolbar_visibility.show_zoom || self.toolbar_visibility.show_focus || self.toolbar_visibility.show_ev)
+            {
+                toolbar_items.push(toolbar_divider());
+            }
 
-        // Group 3: Optics, Zoom & Exposure
-        if self.toolbar_visibility.show_zoom {
-            if show_zoom_label {
+            if self.toolbar_visibility.show_zoom {
                 toolbar_items.push(
                     row![
                         render_icon_btn(
@@ -3181,174 +3451,153 @@ impl AutoCamApp {
                     .align_y(Alignment::Center)
                     .into()
                 );
-            } else {
+            }
+            if self.toolbar_visibility.show_focus {
                 toolbar_items.push(render_icon_btn(
-                    icons::ICON_ZOOM_OUT,
-                    "Zoom Out [-]",
-                    Message::ZoomOut,
-                    false,
+                    icons::ICON_FOCUS,
+                    if self.auto_focus { "Auto Focus: ON [A]" } else { "Auto Focus: OFF [A]" },
+                    Message::ToggleAutoFocus,
+                    self.auto_focus,
                     false,
                     tooltip::Position::Top,
                 ));
+            }
+            if self.toolbar_visibility.show_ev {
                 toolbar_items.push(render_icon_btn(
-                    icons::ICON_ZOOM_IN,
-                    "Zoom In [=]",
-                    Message::ZoomIn,
+                    icons::ICON_EV,
+                    if self.auto_ev { "Auto EV: ON [E]" } else { "Auto EV: OFF [E]" },
+                    Message::ToggleAutoEv,
+                    self.auto_ev,
                     false,
+                    tooltip::Position::Top,
+                ));
+            }
+            if show_tb_dividers
+                && (self.toolbar_visibility.show_zoom || self.toolbar_visibility.show_focus || self.toolbar_visibility.show_ev)
+                && (self.toolbar_visibility.show_grid || self.toolbar_visibility.show_face_hud)
+            {
+                toolbar_items.push(toolbar_divider());
+            }
+
+            if self.toolbar_visibility.show_grid {
+                toolbar_items.push(render_icon_btn(
+                    icons::ICON_GRID,
+                    self.grid_mode.label(),
+                    Message::CycleGridMode,
+                    self.grid_mode != GridMode::Off,
+                    false,
+                    tooltip::Position::Top,
+                ));
+            }
+            if self.toolbar_visibility.show_face_hud {
+                toolbar_items.push(render_icon_btn(
+                    icons::ICON_FACE,
+                    if self.face_detection { "Face HUD: Active [D]" } else { "Face HUD: Off [D]" },
+                    Message::ToggleFaceDetection,
+                    self.face_detection,
+                    false,
+                    tooltip::Position::Top,
+                ));
+            }
+            if show_tb_dividers
+                && (self.toolbar_visibility.show_grid || self.toolbar_visibility.show_face_hud)
+                && (self.toolbar_visibility.show_fit_mode
+                    || self.toolbar_visibility.show_aspect_ratio
+                    || self.toolbar_visibility.show_fullscreen)
+            {
+                toolbar_items.push(toolbar_divider());
+            }
+
+            if self.toolbar_visibility.show_fit_mode {
+                if show_fit_label {
+                    let fit_btn = tooltip(
+                        button(
+                            row![
+                                render_svg(icons::ICON_SCALING, 15.0, self.fit_mode != FitMode::Adaptive, false),
+                                text(self.fit_mode.short_label())
+                                    .size(11)
+                                    .color(theme::color_text()),
+                            ]
+                            .spacing(4)
+                            .align_y(Alignment::Center),
+                        )
+                        .on_press(Message::CycleFitMode)
+                        .style(theme::clean_button_style(self.fit_mode != FitMode::Adaptive, false))
+                        .padding([4, 8]),
+                        container(text(format!("Scaling Mode: {} (Click to cycle)", self.fit_mode.label())).size(11))
+                            .padding([4, 8])
+                            .style(theme::tooltip_style),
+                        tooltip::Position::Top,
+                    );
+                    toolbar_items.push(fit_btn.into());
+                } else {
+                    toolbar_items.push(render_icon_btn(
+                        icons::ICON_SCALING,
+                        match self.fit_mode {
+                            FitMode::Adaptive => "Scaling: Adaptive (Fit) — Click to cycle",
+                            FitMode::Crop => "Scaling: Crop (Fill) — Click to cycle",
+                            FitMode::Stretch => "Scaling: Stretch — Click to cycle",
+                        },
+                        Message::CycleFitMode,
+                        self.fit_mode != FitMode::Adaptive,
+                        false,
+                        tooltip::Position::Top,
+                    ));
+                }
+            }
+            if self.toolbar_visibility.show_aspect_ratio {
+                if show_aspect_label {
+                    let aspect_btn = tooltip(
+                        button(
+                            row![
+                                render_svg(icons::ICON_ASPECT_RATIO, 15.0, self.aspect_ratio != AspectRatioMode::Native, false),
+                                text(self.aspect_ratio.short_label())
+                                    .size(11)
+                                    .color(theme::color_text()),
+                            ]
+                            .spacing(4)
+                            .align_y(Alignment::Center),
+                        )
+                        .on_press(Message::CycleAspectRatio)
+                        .style(theme::clean_button_style(self.aspect_ratio != AspectRatioMode::Native, false))
+                        .padding([4, 7]),
+                        container(text(format!("Aspect Ratio: {} (Click to cycle)", self.aspect_ratio.label())).size(11))
+                            .padding([4, 8])
+                            .style(theme::tooltip_style),
+                        tooltip::Position::Top,
+                    );
+                    toolbar_items.push(aspect_btn.into());
+                } else {
+                    toolbar_items.push(render_icon_btn(
+                        icons::ICON_ASPECT_RATIO,
+                        match self.aspect_ratio {
+                            AspectRatioMode::Native => "Aspect Ratio: Native — Click to cycle",
+                            AspectRatioMode::Ratio16x9 => "Aspect Ratio: 16:9 — Click to cycle",
+                            AspectRatioMode::Ratio4x3 => "Aspect Ratio: 4:3 — Click to cycle",
+                            AspectRatioMode::Ratio1x1 => "Aspect Ratio: 1:1 — Click to cycle",
+                            AspectRatioMode::Ratio9x16 => "Aspect Ratio: 9:16 — Click to cycle",
+                            AspectRatioMode::Ratio21x9 => "Aspect Ratio: 21:9 — Click to cycle",
+                        },
+                        Message::CycleAspectRatio,
+                        self.aspect_ratio != AspectRatioMode::Native,
+                        false,
+                        tooltip::Position::Top,
+                    ));
+                }
+            }
+            if self.toolbar_visibility.show_fullscreen {
+                toolbar_items.push(render_icon_btn(
+                    if self.is_fullscreen { icons::ICON_MINIMIZE_2 } else { icons::ICON_MAXIMIZE },
+                    if self.is_fullscreen { "Exit Fullscreen [F11]" } else { "Fullscreen [F11]" },
+                    Message::ToggleFullscreen,
+                    self.is_fullscreen,
                     false,
                     tooltip::Position::Top,
                 ));
             }
         }
-        if self.toolbar_visibility.show_focus {
-            toolbar_items.push(render_icon_btn(
-                icons::ICON_FOCUS,
-                if self.auto_focus { "Auto Focus: ON [A]" } else { "Auto Focus: OFF [A]" },
-                Message::ToggleAutoFocus,
-                self.auto_focus,
-                false,
-                tooltip::Position::Top,
-            ));
-        }
-        if self.toolbar_visibility.show_ev {
-            toolbar_items.push(render_icon_btn(
-                icons::ICON_EV,
-                if self.auto_ev { "Auto EV: ON [E]" } else { "Auto EV: OFF [E]" },
-                Message::ToggleAutoEv,
-                self.auto_ev,
-                false,
-                tooltip::Position::Top,
-            ));
-        }
-        if show_tb_dividers
-            && (self.toolbar_visibility.show_zoom || self.toolbar_visibility.show_focus || self.toolbar_visibility.show_ev)
-            && (self.toolbar_visibility.show_grid || self.toolbar_visibility.show_face_hud)
-        {
-            toolbar_items.push(toolbar_divider());
-        }
 
-        // Group 4: Overlays & AI Tracking
-        if self.toolbar_visibility.show_grid {
-            toolbar_items.push(render_icon_btn(
-                icons::ICON_GRID,
-                self.grid_mode.label(),
-                Message::CycleGridMode,
-                self.grid_mode != GridMode::Off,
-                false,
-                tooltip::Position::Top,
-            ));
-        }
-        if self.toolbar_visibility.show_face_hud {
-            toolbar_items.push(render_icon_btn(
-                icons::ICON_FACE,
-                if self.face_detection { "Face HUD: Active [D]" } else { "Face HUD: Off [D]" },
-                Message::ToggleFaceDetection,
-                self.face_detection,
-                false,
-                tooltip::Position::Top,
-            ));
-        }
-        if show_tb_dividers
-            && (self.toolbar_visibility.show_grid || self.toolbar_visibility.show_face_hud)
-            && (self.toolbar_visibility.show_fit_mode
-                || self.toolbar_visibility.show_aspect_ratio
-                || self.toolbar_visibility.show_fullscreen)
-        {
-            toolbar_items.push(toolbar_divider());
-        }
-
-        // Group 5: View Framing, Aspect Ratio & Fullscreen
-        if self.toolbar_visibility.show_fit_mode {
-            if show_fit_label {
-                let fit_btn = tooltip(
-                    button(
-                        row![
-                            render_svg(icons::ICON_SCALING, 15.0, self.fit_mode != FitMode::Adaptive, false),
-                            text(self.fit_mode.short_label())
-                                .size(11)
-                                .color(theme::color_text()),
-                        ]
-                        .spacing(4)
-                        .align_y(Alignment::Center),
-                    )
-                    .on_press(Message::CycleFitMode)
-                    .style(theme::clean_button_style(self.fit_mode != FitMode::Adaptive, false))
-                    .padding([4, 8]),
-                    container(text(format!("Scaling Mode: {} (Click to cycle)", self.fit_mode.label())).size(11))
-                        .padding([4, 8])
-                        .style(theme::tooltip_style),
-                    tooltip::Position::Top,
-                );
-                toolbar_items.push(fit_btn.into());
-            } else {
-                toolbar_items.push(render_icon_btn(
-                    icons::ICON_SCALING,
-                    match self.fit_mode {
-                        FitMode::Adaptive => "Scaling: Adaptive (Fit) — Click to cycle",
-                        FitMode::Crop => "Scaling: Crop (Fill) — Click to cycle",
-                        FitMode::Stretch => "Scaling: Stretch — Click to cycle",
-                    },
-                    Message::CycleFitMode,
-                    self.fit_mode != FitMode::Adaptive,
-                    false,
-                    tooltip::Position::Top,
-                ));
-            }
-        }
-        if self.toolbar_visibility.show_aspect_ratio {
-            if show_aspect_label {
-                let aspect_btn = tooltip(
-                    button(
-                        row![
-                            render_svg(icons::ICON_ASPECT_RATIO, 15.0, self.aspect_ratio != AspectRatioMode::Native, false),
-                            text(self.aspect_ratio.short_label())
-                                .size(11)
-                                .color(theme::color_text()),
-                        ]
-                        .spacing(4)
-                        .align_y(Alignment::Center),
-                    )
-                    .on_press(Message::CycleAspectRatio)
-                    .style(theme::clean_button_style(self.aspect_ratio != AspectRatioMode::Native, false))
-                    .padding([4, 7]),
-                    container(text(format!("Aspect Ratio: {} (Click to cycle)", self.aspect_ratio.label())).size(11))
-                        .padding([4, 8])
-                        .style(theme::tooltip_style),
-                    tooltip::Position::Top,
-                );
-                toolbar_items.push(aspect_btn.into());
-            } else {
-                toolbar_items.push(render_icon_btn(
-                    icons::ICON_ASPECT_RATIO,
-                    match self.aspect_ratio {
-                        AspectRatioMode::Native => "Aspect Ratio: Native — Click to cycle",
-                        AspectRatioMode::Ratio16x9 => "Aspect Ratio: 16:9 — Click to cycle",
-                        AspectRatioMode::Ratio4x3 => "Aspect Ratio: 4:3 — Click to cycle",
-                        AspectRatioMode::Ratio1x1 => "Aspect Ratio: 1:1 — Click to cycle",
-                        AspectRatioMode::Ratio9x16 => "Aspect Ratio: 9:16 — Click to cycle",
-                        AspectRatioMode::Ratio21x9 => "Aspect Ratio: 21:9 — Click to cycle",
-                    },
-                    Message::CycleAspectRatio,
-                    self.aspect_ratio != AspectRatioMode::Native,
-                    false,
-                    tooltip::Position::Top,
-                ));
-            }
-        }
-        if self.toolbar_visibility.show_fullscreen {
-            toolbar_items.push(render_icon_btn(
-                if self.is_fullscreen { icons::ICON_MINIMIZE_2 } else { icons::ICON_MAXIMIZE },
-                if self.is_fullscreen { "Exit Fullscreen [F11]" } else { "Fullscreen [F11]" },
-                Message::ToggleFullscreen,
-                self.is_fullscreen,
-                false,
-                tooltip::Position::Top,
-            ));
-        }
-
-        if !wrap_toolbar {
-            toolbar_items.push(Space::new().width(Fill).into());
-        }
+        toolbar_items.push(Space::new().width(Fill).into());
 
         // Group 6: Gallery & Settings
         if self.toolbar_visibility.show_album_strip {
@@ -3368,33 +3617,14 @@ impl AutoCamApp {
             ));
         }
 
-        let toolbar_content: Element<'_, Message> = if wrap_toolbar && toolbar_items.len() > 7 {
-            let split_idx = (toolbar_items.len() + 1) / 2;
-            let row2_items = toolbar_items.split_off(split_idx);
-            column![
-                row(toolbar_items)
-                    .spacing(3)
-                    .align_y(Alignment::Center),
-                row(row2_items)
-                    .spacing(3)
-                    .align_y(Alignment::Center),
-            ]
-            .spacing(4)
-            .align_x(Alignment::Center)
-            .padding([4, 6])
-            .width(Fill)
-            .into()
-        } else {
+        let toolbar = container(
             row(toolbar_items)
                 .spacing(if win_w < 680.0 { 3 } else { 6 })
                 .align_y(Alignment::Center)
-                .padding(if win_w < 680.0 { [4, 6] } else { [5, 10] })
-                .into()
-        };
-
-        let toolbar = container(toolbar_content)
-            .style(theme::controls_panel_style)
-            .width(Fill);
+                .padding(if win_w < 680.0 { [4, 6] } else { [5, 10] }),
+        )
+        .style(theme::controls_panel_style)
+        .width(Fill);
 
         let content = column![title_bar, video_viewport, toolbar,]
             .width(Fill)
