@@ -5155,46 +5155,84 @@ impl AutoCamApp {
                 ]
                 .spacing(2);
 
+                let toolbar_rows: Vec<Element<'_, Message>> = if is_settings_compact {
+                    vec![
+                        text("Toggle buttons shown in the main camera window:")
+                            .size(theme::font_size(10))
+                            .color(theme::color_text_muted())
+                            .into(),
+                        row![
+                            toolbar_toggle_item("Record Video", self.toolbar_visibility.show_record, ToolbarButtonKind::Record),
+                            toolbar_toggle_item("Still Snapshot", self.toolbar_visibility.show_snapshot, ToolbarButtonKind::Snapshot),
+                        ].spacing(8).into(),
+                        row![
+                            toolbar_toggle_item("Mirror Feed", self.toolbar_visibility.show_flip, ToolbarButtonKind::Flip),
+                            toolbar_toggle_item("Freeze Frame", self.toolbar_visibility.show_freeze, ToolbarButtonKind::Freeze),
+                        ].spacing(8).into(),
+                        row![
+                            toolbar_toggle_item("Rotate 90°", self.toolbar_visibility.show_rotate, ToolbarButtonKind::Rotate),
+                            toolbar_toggle_item("Digital Zoom", self.toolbar_visibility.show_zoom, ToolbarButtonKind::Zoom),
+                        ].spacing(8).into(),
+                        row![
+                            toolbar_toggle_item("Auto Focus", self.toolbar_visibility.show_focus, ToolbarButtonKind::Focus),
+                            toolbar_toggle_item("Auto EV", self.toolbar_visibility.show_ev, ToolbarButtonKind::Ev),
+                        ].spacing(8).into(),
+                        row![
+                            toolbar_toggle_item("Composition Grid", self.toolbar_visibility.show_grid, ToolbarButtonKind::Grid),
+                            toolbar_toggle_item("Face HUD Tracking", self.toolbar_visibility.show_face_hud, ToolbarButtonKind::FaceHud),
+                        ].spacing(8).into(),
+                        row![
+                            toolbar_toggle_item("Scaling / Fit Mode", self.toolbar_visibility.show_fit_mode, ToolbarButtonKind::FitMode),
+                            toolbar_toggle_item("Aspect Ratio", self.toolbar_visibility.show_aspect_ratio, ToolbarButtonKind::AspectRatio),
+                        ].spacing(8).into(),
+                        row![
+                            toolbar_toggle_item("Fullscreen Toggle", self.toolbar_visibility.show_fullscreen, ToolbarButtonKind::Fullscreen),
+                            toolbar_toggle_item("Gallery Thumbnails", self.toolbar_visibility.show_album_strip, ToolbarButtonKind::AlbumStrip),
+                        ].spacing(8).into(),
+                        row![
+                            toolbar_toggle_item("Settings Gear", self.toolbar_visibility.show_settings, ToolbarButtonKind::Settings),
+                        ].spacing(8).into(),
+                    ]
+                } else {
+                    vec![
+                        text("Toggle buttons shown in the main camera window to create your ideal clean layout:")
+                            .size(theme::font_size(10))
+                            .color(theme::color_text_muted())
+                            .into(),
+                        row![
+                            toolbar_toggle_item("Record Video", self.toolbar_visibility.show_record, ToolbarButtonKind::Record),
+                            toolbar_toggle_item("Still Snapshot", self.toolbar_visibility.show_snapshot, ToolbarButtonKind::Snapshot),
+                            toolbar_toggle_item("Mirror Feed", self.toolbar_visibility.show_flip, ToolbarButtonKind::Flip),
+                        ].spacing(8).into(),
+                        row![
+                            toolbar_toggle_item("Freeze Frame", self.toolbar_visibility.show_freeze, ToolbarButtonKind::Freeze),
+                            toolbar_toggle_item("Rotate 90°", self.toolbar_visibility.show_rotate, ToolbarButtonKind::Rotate),
+                            toolbar_toggle_item("Digital Zoom", self.toolbar_visibility.show_zoom, ToolbarButtonKind::Zoom),
+                        ].spacing(8).into(),
+                        row![
+                            toolbar_toggle_item("Auto Focus", self.toolbar_visibility.show_focus, ToolbarButtonKind::Focus),
+                            toolbar_toggle_item("Auto EV", self.toolbar_visibility.show_ev, ToolbarButtonKind::Ev),
+                            toolbar_toggle_item("Composition Grid", self.toolbar_visibility.show_grid, ToolbarButtonKind::Grid),
+                        ].spacing(8).into(),
+                        row![
+                            toolbar_toggle_item("Face HUD Tracking", self.toolbar_visibility.show_face_hud, ToolbarButtonKind::FaceHud),
+                            toolbar_toggle_item("Scaling / Fit Mode", self.toolbar_visibility.show_fit_mode, ToolbarButtonKind::FitMode),
+                            toolbar_toggle_item("Aspect Ratio", self.toolbar_visibility.show_aspect_ratio, ToolbarButtonKind::AspectRatio),
+                        ].spacing(8).into(),
+                        row![
+                            toolbar_toggle_item("Fullscreen Toggle", self.toolbar_visibility.show_fullscreen, ToolbarButtonKind::Fullscreen),
+                            toolbar_toggle_item("Gallery Thumbnails", self.toolbar_visibility.show_album_strip, ToolbarButtonKind::AlbumStrip),
+                            toolbar_toggle_item("Settings Gear", self.toolbar_visibility.show_settings, ToolbarButtonKind::Settings),
+                        ].spacing(8).into(),
+                    ]
+                };
+
                 let toolbar_buttons_card = column![
                     text("Main Toolbar Buttons Visibility").size(theme::font_size(11)).color(theme::color_text_muted()),
                     container(
-                        column![
-                            text("Toggle buttons shown in the main camera window to create your ideal clean layout:")
-                                .size(theme::font_size(10))
-                                .color(theme::color_text_muted()),
-                            row![
-                                toolbar_toggle_item("Record Video", self.toolbar_visibility.show_record, ToolbarButtonKind::Record),
-                                toolbar_toggle_item("Still Snapshot", self.toolbar_visibility.show_snapshot, ToolbarButtonKind::Snapshot),
-                                toolbar_toggle_item("Mirror Feed", self.toolbar_visibility.show_flip, ToolbarButtonKind::Flip),
-                            ]
-                            .spacing(8),
-                            row![
-                                toolbar_toggle_item("Freeze Frame", self.toolbar_visibility.show_freeze, ToolbarButtonKind::Freeze),
-                                toolbar_toggle_item("Rotate 90°", self.toolbar_visibility.show_rotate, ToolbarButtonKind::Rotate),
-                                toolbar_toggle_item("Digital Zoom", self.toolbar_visibility.show_zoom, ToolbarButtonKind::Zoom),
-                            ]
-                            .spacing(8),
-                            row![
-                                toolbar_toggle_item("Auto Focus", self.toolbar_visibility.show_focus, ToolbarButtonKind::Focus),
-                                toolbar_toggle_item("Auto EV", self.toolbar_visibility.show_ev, ToolbarButtonKind::Ev),
-                                toolbar_toggle_item("Composition Grid", self.toolbar_visibility.show_grid, ToolbarButtonKind::Grid),
-                            ]
-                            .spacing(8),
-                            row![
-                                toolbar_toggle_item("Face HUD Tracking", self.toolbar_visibility.show_face_hud, ToolbarButtonKind::FaceHud),
-                                toolbar_toggle_item("Scaling / Fit Mode", self.toolbar_visibility.show_fit_mode, ToolbarButtonKind::FitMode),
-                                toolbar_toggle_item("Aspect Ratio", self.toolbar_visibility.show_aspect_ratio, ToolbarButtonKind::AspectRatio),
-                            ]
-                            .spacing(8),
-                            row![
-                                toolbar_toggle_item("Fullscreen Toggle", self.toolbar_visibility.show_fullscreen, ToolbarButtonKind::Fullscreen),
-                                toolbar_toggle_item("Gallery Thumbnails", self.toolbar_visibility.show_album_strip, ToolbarButtonKind::AlbumStrip),
-                                toolbar_toggle_item("Settings Gear", self.toolbar_visibility.show_settings, ToolbarButtonKind::Settings),
-                            ]
-                            .spacing(8),
-                        ]
-                        .spacing(10)
-                        .padding([12, 14]),
+                        column(toolbar_rows)
+                            .spacing(10)
+                            .padding([12, 14]),
                     )
                     .style(theme::settings_inner_box_style)
                     .width(Fill),
@@ -5275,29 +5313,29 @@ impl AutoCamApp {
                     text("Color Theme Mode").size(theme::font_size(11)).color(theme::color_text_muted()),
                     container(
                         column![
+                            column![
+                                text("Application Theme").size(theme::font_size(12)).color(theme::color_text()),
+                                text("Switch between dark studio mode and crisp clean light theme").size(theme::font_size(10)).color(theme::color_text_muted()),
+                            ]
+                            .spacing(2),
                             row![
-                                column![
-                                    text("Application Theme:").size(theme::font_size(11)).color(theme::color_text()),
-                                    text("Switch between dark studio mode and crisp clean light theme").size(theme::font_size(10)).color(theme::color_text_muted()),
-                                ],
-                                Space::new().width(Fill),
                                 button(text("Dark").size(theme::font_size(11)))
                                     .on_press(Message::SetThemeMode(theme::AppThemeMode::Dark))
                                     .style(theme::clean_button_style(self.theme_mode == theme::AppThemeMode::Dark, false))
-                                    .padding([4, 12]),
+                                    .padding([5, 14]),
                                 button(text("Light").size(theme::font_size(11)))
                                     .on_press(Message::SetThemeMode(theme::AppThemeMode::Light))
                                     .style(theme::clean_button_style(self.theme_mode == theme::AppThemeMode::Light, false))
-                                    .padding([4, 12]),
+                                    .padding([5, 14]),
                                 button(text("System").size(theme::font_size(11)))
                                     .on_press(Message::SetThemeMode(theme::AppThemeMode::System))
                                     .style(theme::clean_button_style(self.theme_mode == theme::AppThemeMode::System, false))
-                                    .padding([4, 12]),
+                                    .padding([5, 14]),
                             ]
-                            .spacing(6)
-                            .align_y(Alignment::Center),
+                            .spacing(8),
                         ]
-                        .padding([12, 14]),
+                        .spacing(10)
+                        .padding([12, 16]),
                     )
                     .style(theme::settings_inner_box_style)
                     .width(Fill),
@@ -5321,12 +5359,15 @@ impl AutoCamApp {
                                 accent_swatch_button("Sunset Amber", theme::AccentColor::Amber, self.accent_color == theme::AccentColor::Amber),
                                 accent_swatch_button("Crimson Rose", theme::AccentColor::Rose, self.accent_color == theme::AccentColor::Rose),
                                 accent_swatch_button("Violet", theme::AccentColor::Violet, self.accent_color == theme::AccentColor::Violet),
+                            ]
+                            .spacing(8),
+                            row![
                                 accent_swatch_button("Cyber Cyan", theme::AccentColor::Cyan, self.accent_color == theme::AccentColor::Cyan),
                             ]
                             .spacing(8),
                         ]
                         .spacing(10)
-                        .padding([12, 14]),
+                        .padding([12, 16]),
                     )
                     .style(theme::settings_inner_box_style)
                     .width(Fill),
@@ -5337,29 +5378,29 @@ impl AutoCamApp {
                     text("UI & Font Scale").size(theme::font_size(11)).color(theme::color_text_muted()),
                     container(
                         column![
+                            column![
+                                text("Interface Font Scaling").size(theme::font_size(12)).color(theme::color_text()),
+                                text("Adjust overall typography and control sizing for comfortable viewing").size(theme::font_size(10)).color(theme::color_text_muted()),
+                            ]
+                            .spacing(2),
                             row![
-                                column![
-                                    text("Interface Font Scaling:").size(theme::font_size(11)).color(theme::color_text()),
-                                    text("Adjust overall typography and control sizing for comfortable viewing").size(theme::font_size(10)).color(theme::color_text_muted()),
-                                ],
-                                Space::new().width(Fill),
                                 button(text("Compact (90%)").size(theme::font_size(11)))
                                     .on_press(Message::SetUiScale(theme::UiFontScale::Compact))
                                     .style(theme::clean_button_style(self.ui_scale == theme::UiFontScale::Compact, false))
-                                    .padding([4, 10]),
+                                    .padding([5, 12]),
                                 button(text("Standard (100%)").size(theme::font_size(11)))
                                     .on_press(Message::SetUiScale(theme::UiFontScale::Normal))
                                     .style(theme::clean_button_style(self.ui_scale == theme::UiFontScale::Normal, false))
-                                    .padding([4, 10]),
+                                    .padding([5, 12]),
                                 button(text("Large (115%)").size(theme::font_size(11)))
                                     .on_press(Message::SetUiScale(theme::UiFontScale::Large))
                                     .style(theme::clean_button_style(self.ui_scale == theme::UiFontScale::Large, false))
-                                    .padding([4, 10]),
+                                    .padding([5, 12]),
                             ]
-                            .spacing(6)
-                            .align_y(Alignment::Center),
+                            .spacing(8),
                         ]
-                        .padding([12, 14]),
+                        .spacing(10)
+                        .padding([12, 16]),
                     )
                     .style(theme::settings_inner_box_style)
                     .width(Fill),
@@ -6034,13 +6075,14 @@ fn setting_toggle_row<'a>(
             text(title).size(theme::font_size(11)).color(theme::color_text()),
             text(subtitle).size(theme::font_size(10)).color(theme::color_text_muted()),
         ]
-        .spacing(2),
-        Space::new().width(Fill),
+        .spacing(2)
+        .width(Fill),
         button(text(if is_active { "Active" } else { "Off" }).size(theme::font_size(11)))
             .on_press(on_press)
             .style(theme::clean_button_style(is_active, false))
             .padding([3, 10]),
     ]
+    .spacing(12)
     .align_y(Alignment::Center)
     .into()
 }
