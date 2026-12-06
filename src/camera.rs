@@ -275,6 +275,8 @@ pub struct ProcessingConfig {
     pub fit_mode: FitMode,
     pub aspect_ratio: AspectRatioMode,
     pub apply_aspect_to_output: bool,
+    pub pan_x: f32,
+    pub pan_y: f32,
 }
 
 impl Default for ProcessingConfig {
@@ -306,6 +308,8 @@ impl Default for ProcessingConfig {
             fit_mode: FitMode::Adaptive,
             aspect_ratio: AspectRatioMode::Native,
             apply_aspect_to_output: true,
+            pan_x: 0.0,
+            pan_y: 0.0,
         }
     }
 }
@@ -342,6 +346,7 @@ pub enum CameraControl {
     SetFitMode(FitMode),
     SetAspectRatio(AspectRatioMode),
     SetApplyAspectToOutput(bool),
+    SetPan(f32, f32),
     ResetDefaults,
     Stop,
 }
@@ -764,6 +769,8 @@ fn run_realtime_camera_pipeline(
                         width,
                         height,
                         cfg.zoom_level,
+                        cfg.pan_x,
+                        cfg.pan_y,
                         cfg.is_flip,
                         cfg.rotation_deg,
                         ev_multiplier,
@@ -837,12 +844,14 @@ fn run_realtime_camera_pipeline(
 
                     // 3.3 Aspect Ratio & Fit Mode Output Framing
                     let (final_w, final_h, mut final_pixels) = if cfg.apply_aspect_to_output {
-                        apply_aspect_framing(
+                        apply_aspect_framing_with_pan(
                             final_pixels,
                             final_w,
                             final_h,
                             cfg.aspect_ratio,
                             cfg.fit_mode,
+                            cfg.pan_x,
+                            cfg.pan_y,
                         )
                     } else {
                         (final_w, final_h, final_pixels)
@@ -940,6 +949,10 @@ fn run_realtime_camera_pipeline(
                 CameraControl::SetFitMode(fm) => c.fit_mode = fm,
                 CameraControl::SetAspectRatio(ar) => c.aspect_ratio = ar,
                 CameraControl::SetApplyAspectToOutput(apply) => c.apply_aspect_to_output = apply,
+                CameraControl::SetPan(px, py) => {
+                    c.pan_x = px.clamp(-1.0, 1.0);
+                    c.pan_y = py.clamp(-1.0, 1.0);
+                }
                 CameraControl::ResetDefaults => {
                     *c = ProcessingConfig::default();
                 }
@@ -955,6 +968,8 @@ fn process_frame(
     width: u32,
     height: u32,
     zoom: f32,
+    pan_x: f32,
+    pan_y: f32,
     flip: bool,
     rotate: u16,
     ev_multiplier: f32,
@@ -971,12 +986,16 @@ fn process_frame(
 
     scratch.resize(total_bytes, 0);
 
-    // 1. Zoom (Digital center crop)
+    // 1. Zoom (Digital crop with pan_x / pan_y)
     if (zoom - 1.0).abs() > 0.05 {
         let crop_w = (width as f32 / zoom).max(1.0) as u32;
         let crop_h = (height as f32 / zoom).max(1.0) as u32;
-        let offset_x = (width - crop_w) / 2;
-        let offset_y = (height - crop_h) / 2;
+        let eff_pan_x = if flip { -pan_x } else { pan_x }.clamp(-1.0, 1.0);
+        let eff_pan_y = pan_y.clamp(-1.0, 1.0);
+        let max_ox = (width - crop_w) as f32;
+        let max_oy = (height - crop_h) as f32;
+        let offset_x = ((max_ox * 0.5 * (1.0 + eff_pan_x)).round() as u32).min(width - crop_w);
+        let offset_y = ((max_oy * 0.5 * (1.0 + eff_pan_y)).round() as u32).min(height - crop_h);
 
         for y in 0..height {
             let src_y = offset_y + (y * crop_h) / height;
@@ -1289,6 +1308,18 @@ pub fn apply_aspect_framing(
     aspect: AspectRatioMode,
     fit_mode: FitMode,
 ) -> (u32, u32, Vec<u8>) {
+    apply_aspect_framing_with_pan(pixels, width, height, aspect, fit_mode, 0.0, 0.0)
+}
+
+pub fn apply_aspect_framing_with_pan(
+    pixels: Vec<u8>,
+    width: u32,
+    height: u32,
+    aspect: AspectRatioMode,
+    fit_mode: FitMode,
+    pan_x: f32,
+    pan_y: f32,
+) -> (u32, u32, Vec<u8>) {
     let target_ratio = match aspect.ratio() {
         Some(r) if width >= 2 && height >= 2 => r,
         _ => return (width, height, pixels),
@@ -1309,8 +1340,10 @@ pub fn apply_aspect_framing(
                 (width & !1, ch)
             };
 
-            let x_off = ((width - crop_w) / 2) as usize;
-            let y_off = ((height - crop_h) / 2) as usize;
+            let max_x = (width - crop_w) as f32;
+            let max_y = (height - crop_h) as f32;
+            let x_off = (((max_x * 0.5 * (1.0 + pan_x.clamp(-1.0, 1.0))).round() as u32).min(width - crop_w)) as usize;
+            let y_off = (((max_y * 0.5 * (1.0 + pan_y.clamp(-1.0, 1.0))).round() as u32).min(height - crop_h)) as usize;
             let row_bytes = (crop_w as usize) * 4;
             let src_stride = (width as usize) * 4;
             let mut out = vec![0u8; (crop_w as usize) * (crop_h as usize) * 4];

@@ -1,13 +1,28 @@
-### 🚀 AutoCam v0.0.26: High-Performance UI Rendering & Responsive Basic Settings
+### 🚀 AutoCam v0.0.27: Zero-Flicker Dropdowns & Interactive Move / Pan Tool for Zoom & Crop
 
-AutoCam v0.0.26 delivers major UI performance optimizations to eliminate stuttering when scrolling Settings, dragging windows, or entering fullscreen, along with a cleaner, fully responsive Settings layout.
+AutoCam v0.0.27 eliminates dropdown menu flickering when selecting cameras or microphones, and adds a smart **Move / Pan Tool** whenever the image is zoomed or cropped so you can keep your subject perfectly framed.
 
-#### ⚡ Performance Upgrades:
-- **Zero-Copy Camera Frame Pipeline**: Eliminated per-frame 8.3 MB RGBA `Vec<u8>` buffer cloning in `FrameReceived` by moving frame buffers directly into `image::Handle` and sharing via `Arc` only when Recording or Virtual Cam is active.
-- **Global SVG Handle Cache**: Cached all Lucide SVG icon handles in memory (`OnceLock`), eliminating ~1,800 redundant SVG parses/allocations per second.
-- **Smart Secondary-Window Frame Pacing**: Automatically paces live camera preview updates when Settings, Album, or Media Viewer is open (when not recording/streaming), freeing CPU cycles so scrolling and window dragging stay silky-smooth.
+#### 🔧 What's New in v0.0.27:
+- **Zero-Flicker Dropdown Menus**:
+  - Opening any `pick_list` dropdown (Camera, Microphone in Title Bar or Settings) pauses UI frame redraws until the menu closes, completely eliminating dropdown flickering.
+- **Move / Pan Tool for Zoom & Crop**:
+  - **Context-Aware Toolbar Button**: The **Move / Pan** icon button (`4-way arrows`) automatically appears on the toolbar only when Digital Zoom (`> 1.0x`) or `Crop (Fill)` with a custom Aspect Ratio is active — keeping the toolbar clean when no panning is needed.
+  - **Drag to Pan**:
+    - Click the **Move Tool** button and left-drag on the video to reposition your framing, **OR**
+    - **Middle-Mouse Drag** directly on the video anytime when zoomed or cropped!
+  - **Double-Click to Center**: Double-click the video viewport when zoomed/cropped to snap framing back to center (`0.0, 0.0`).
+  - **Real-Time Output Framing**: Pan offset (`pan_x`, `pan_y`) applies to Live Preview, Snapshots, Video Recording, and Virtual Camera, and persists in SQLite.
 
-#### 🎨 Settings UI & Responsiveness:
-- **Clearer Basic Mode**: Reorganized `Orientation, Zoom & Composition Framing` with readable labels, helpful descriptions, and spacious stacked pill groups (`Mirror & Rotation`, `Composition Grid`, `Aspect Ratio`, `Scaling / Fit Mode`, `Output & Window`).
-- **Responsive Sidebar Collapse**: When the Settings window is resized below `720px`, the left sidebar automatically collapses into a compact top tab bar so content always gets full width without clipping.
-- **Accurate Version Display**: About page now dynamically displays the exact running version (`v0.0.26`).
+---
+
+### 📦 Available Downloads & Target Packages
+
+| Platform / Architecture | Package Name | Description |
+| :--- | :--- | :--- |
+| **Windows x86_64 (64-bit)** | `autocam.exe` or `autocam-windows-x86_64.zip` | Standalone portable executable for modern 64-bit Windows (10/11) |
+| **Windows x86 (32-bit)** | `autocam-x86.exe` or `autocam-windows-i686.zip` | Standalone executable for legacy 32-bit Windows systems |
+| **Windows ARM64** | `autocam-arm64.exe` or `autocam-windows-arm64.zip` | Native binary for Windows on ARM (Snapdragon X Elite, Surface Pro) |
+| **macOS Universal (All Macs)** | `autocam-macos-universal.tar.gz` | **Universal Binary**: Runs natively on both Apple Silicon (M1/M2/M3/M4) and Intel Macs |
+| **macOS Apple Silicon** | `autocam-macos-arm64.tar.gz` | Optimized for Apple Silicon M1/M2/M3/M4 |
+| **macOS Intel** | `autocam-macos-x86_64.tar.gz` | Optimized for older Intel-based Macs |
+| **Linux x86_64** | `autocam-linux-x86_64.tar.gz` | Native binary for Linux (Ubuntu, Debian, Fedora, Arch) with Wayland & X11 |

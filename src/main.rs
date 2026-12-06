@@ -32,6 +32,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 static UI_THROTTLE_FOR_SECONDARY_WIN: AtomicBool = AtomicBool::new(false);
+static IS_DROPDOWN_OPEN: AtomicBool = AtomicBool::new(false);
 
 fn cached_svg_handle(svg_str: &'static str) -> svg::Handle {
     static CACHE: OnceLock<Mutex<std::collections::HashMap<usize, svg::Handle>>> = OnceLock::new();
@@ -509,6 +510,11 @@ pub struct AutoCamApp {
     fit_mode: FitMode,
     aspect_ratio: AspectRatioMode,
     apply_aspect_to_output: bool,
+    pan_x: f32,
+    pan_y: f32,
+    is_move_tool_active: bool,
+    is_panning_drag: bool,
+    last_pan_cursor: Option<iced::Point>,
     main_window_size: iced::Size,
     settings_window_size: iced::Size,
     active_toolbar_popover: ToolbarPopover,
@@ -643,6 +649,14 @@ pub enum Message {
     WindowResized(window::Id, iced::Size),
     ToggleToolbarPopover(ToolbarPopover),
     CloseToolbarPopover,
+    DropdownOpened,
+    DropdownClosed,
+    ToggleMoveTool,
+    ResetPan,
+    ViewportLeftPress,
+    ViewportMiddlePress,
+    ViewportDragRelease,
+    ViewportCursorMoved(iced::Point),
 
     // Notification & Feedback Messages
     ToggleToastEnabled,
@@ -655,6 +669,9 @@ fn camera_frame_stream() -> impl iced::futures::Stream<Item = Message> {
         loop {
             if let Some(mut rx) = camera::get_global_frame_rx() {
                 while rx.changed().await.is_ok() {
+                    while IS_DROPDOWN_OPEN.load(Ordering::Relaxed) {
+                        tokio::time::sleep(Duration::from_millis(30)).await;
+                    }
                     let frame = rx.borrow_and_update().clone();
                     if let Some(f) = frame {
                         if output.send(Message::FrameReceived(f)).await.is_err() {
@@ -799,9 +816,12 @@ impl AutoCamApp {
             let fit_mode_init = db_cfg.get("fit_mode").map(|s| FitMode::from_str(s)).unwrap_or(FitMode::Adaptive);
             let aspect_ratio_init = db_cfg.get("aspect_ratio").map(|s| AspectRatioMode::from_str(s)).unwrap_or(AspectRatioMode::Native);
             let apply_aspect_init = db_cfg.get("apply_aspect_to_output").map(|v| v == "true").unwrap_or(true);
+            let pan_x_init: f32 = db_cfg.get("pan_x").and_then(|v| v.parse().ok()).unwrap_or(0.0);
+            let pan_y_init: f32 = db_cfg.get("pan_y").and_then(|v| v.parse().ok()).unwrap_or(0.0);
             mgr.send(CameraControl::SetFitMode(fit_mode_init));
             mgr.send(CameraControl::SetAspectRatio(aspect_ratio_init));
             mgr.send(CameraControl::SetApplyAspectToOutput(apply_aspect_init));
+            mgr.send(CameraControl::SetPan(pan_x_init, pan_y_init));
             Some(mgr)
         } else {
             None
@@ -897,6 +917,8 @@ impl AutoCamApp {
         let fit_mode = db_cfg.get("fit_mode").map(|s| FitMode::from_str(s)).unwrap_or(FitMode::Adaptive);
         let aspect_ratio = db_cfg.get("aspect_ratio").map(|s| AspectRatioMode::from_str(s)).unwrap_or(AspectRatioMode::Native);
         let apply_aspect_to_output = db_cfg.get("apply_aspect_to_output").map(|v| v == "true").unwrap_or(true);
+        let pan_x: f32 = db_cfg.get("pan_x").and_then(|v| v.parse().ok()).unwrap_or(0.0);
+        let pan_y: f32 = db_cfg.get("pan_y").and_then(|v| v.parse().ok()).unwrap_or(0.0);
 
         let app = Self {
             main_window_id: Some(main_id),
@@ -1007,6 +1029,11 @@ impl AutoCamApp {
             fit_mode,
             aspect_ratio,
             apply_aspect_to_output,
+            pan_x,
+            pan_y,
+            is_move_tool_active: false,
+            is_panning_drag: false,
+            last_pan_cursor: None,
             main_window_size: iced::Size::new(960.0, 600.0),
             settings_window_size: iced::Size::new(860.0, 620.0),
             active_toolbar_popover: ToolbarPopover::None,
@@ -2531,6 +2558,87 @@ impl AutoCamApp {
                 Task::none()
             }
 
+            Message::DropdownOpened => {
+                IS_DROPDOWN_OPEN.store(true, Ordering::Relaxed);
+                Task::none()
+            }
+
+            Message::DropdownClosed => {
+                IS_DROPDOWN_OPEN.store(false, Ordering::Relaxed);
+                Task::none()
+            }
+
+            Message::ToggleMoveTool => {
+                self.is_move_tool_active = !self.is_move_tool_active;
+                self.is_panning_drag = false;
+                self.last_pan_cursor = None;
+                Task::none()
+            }
+
+            Message::ResetPan => {
+                self.pan_x = 0.0;
+                self.pan_y = 0.0;
+                self.is_panning_drag = false;
+                self.last_pan_cursor = None;
+                db::set("pan_x", "0.0");
+                db::set("pan_y", "0.0");
+                if let Some(ref mgr) = self.camera_manager {
+                    mgr.send(CameraControl::SetPan(0.0, 0.0));
+                }
+                if self.notification_config.enable_toast {
+                    self.snapshot_toast = Some(("Framing Centered".to_string(), Instant::now()));
+                }
+                Task::none()
+            }
+
+            Message::ViewportLeftPress => {
+                let can_pan = (self.zoom_level - 1.0).abs() > 0.05
+                    || (self.fit_mode == FitMode::Crop && self.aspect_ratio != AspectRatioMode::Native);
+                if can_pan && self.is_move_tool_active {
+                    self.is_panning_drag = true;
+                    self.last_pan_cursor = None;
+                }
+                Task::none()
+            }
+
+            Message::ViewportMiddlePress => {
+                let can_pan = (self.zoom_level - 1.0).abs() > 0.05
+                    || (self.fit_mode == FitMode::Crop && self.aspect_ratio != AspectRatioMode::Native);
+                if can_pan {
+                    self.is_panning_drag = true;
+                    self.last_pan_cursor = None;
+                }
+                Task::none()
+            }
+
+            Message::ViewportDragRelease => {
+                if self.is_panning_drag {
+                    self.is_panning_drag = false;
+                    self.last_pan_cursor = None;
+                    db::set("pan_x", &format!("{:.4}", self.pan_x));
+                    db::set("pan_y", &format!("{:.4}", self.pan_y));
+                }
+                Task::none()
+            }
+
+            Message::ViewportCursorMoved(pt) => {
+                if self.is_panning_drag {
+                    if let Some(prev) = self.last_pan_cursor {
+                        let dx = pt.x - prev.x;
+                        let dy = pt.y - prev.y;
+                        let sens_w = (self.main_window_size.width * 0.45).max(160.0);
+                        let sens_h = (self.main_window_size.height * 0.45).max(120.0);
+                        self.pan_x = (self.pan_x - dx / sens_w).clamp(-1.0, 1.0);
+                        self.pan_y = (self.pan_y - dy / sens_h).clamp(-1.0, 1.0);
+                        if let Some(ref mgr) = self.camera_manager {
+                            mgr.send(CameraControl::SetPan(self.pan_x, self.pan_y));
+                        }
+                    }
+                    self.last_pan_cursor = Some(pt);
+                }
+                Task::none()
+            }
+
             Message::ToggleToastEnabled => {
                 self.notification_config.enable_toast = !self.notification_config.enable_toast;
                 db::set("enable_toast", if self.notification_config.enable_toast { "true" } else { "false" });
@@ -2611,6 +2719,8 @@ impl AutoCamApp {
                 self.selected_device.clone(),
                 Message::DeviceSelected,
             )
+            .on_open(Message::DropdownOpened)
+            .on_close(Message::DropdownClosed)
             .style(theme::pick_list_style)
             .menu_style(theme::menu_style)
             .text_size(11)
@@ -2645,6 +2755,8 @@ impl AutoCamApp {
                     self.selected_audio_device.clone(),
                     Message::AudioDeviceSelected,
                 )
+                .on_open(Message::DropdownOpened)
+                .on_close(Message::DropdownClosed)
                 .style(theme::pick_list_style)
                 .menu_style(theme::menu_style)
                 .text_size(11)
@@ -2789,7 +2901,31 @@ impl AutoCamApp {
             .into()
         };
 
-        let mut viewport_stack = stack![video_content].width(Fill).height(Fill);
+        let can_pan = (self.zoom_level - 1.0).abs() > 0.05
+            || (self.fit_mode == FitMode::Crop && self.aspect_ratio != AspectRatioMode::Native);
+
+        let interactive_video: Element<'_, Message> = if can_pan {
+            mouse_area(video_content)
+                .on_press(Message::ViewportLeftPress)
+                .on_release(Message::ViewportDragRelease)
+                .on_middle_press(Message::ViewportMiddlePress)
+                .on_middle_release(Message::ViewportDragRelease)
+                .on_double_click(Message::ResetPan)
+                .on_move(Message::ViewportCursorMoved)
+                .on_exit(Message::ViewportDragRelease)
+                .interaction(if self.is_panning_drag {
+                    mouse::Interaction::Grabbing
+                } else if self.is_move_tool_active {
+                    mouse::Interaction::Grab
+                } else {
+                    mouse::Interaction::None
+                })
+                .into()
+        } else {
+            video_content
+        };
+
+        let mut viewport_stack = stack![interactive_video].width(Fill).height(Fill);
 
         // Grid Alignment Overlay
         match self.grid_mode {
@@ -3363,6 +3499,23 @@ impl AutoCamApp {
                 if self.is_frozen { "Resume Live [Space]" } else { "Freeze Frame [Space]" },
                 Message::ToggleFreeze,
                 self.is_frozen,
+                false,
+                tooltip::Position::Top,
+            ));
+        }
+
+        let can_pan = (self.zoom_level - 1.0).abs() > 0.05
+            || (self.fit_mode == FitMode::Crop && self.aspect_ratio != AspectRatioMode::Native);
+        if can_pan {
+            toolbar_items.push(render_icon_btn(
+                icons::ICON_MOVE,
+                if self.is_move_tool_active {
+                    "Move / Pan Tool: ON (Drag to pan, Double-click video to center)"
+                } else {
+                    "Move / Pan Tool (Click to drag-pan, or Middle-mouse drag anytime)"
+                },
+                Message::ToggleMoveTool,
+                self.is_move_tool_active,
                 false,
                 tooltip::Position::Top,
             ));
@@ -4363,6 +4516,8 @@ impl AutoCamApp {
                                     self.selected_device.clone(),
                                     Message::DeviceSelected,
                                 )
+                                .on_open(Message::DropdownOpened)
+                                .on_close(Message::DropdownClosed)
                                 .style(theme::pick_list_style)
                                 .menu_style(theme::menu_style)
                                 .text_size(theme::font_size(11))
@@ -5353,6 +5508,8 @@ impl AutoCamApp {
                                     self.selected_audio_device.clone(),
                                     Message::AudioDeviceSelected,
                                 )
+                                .on_open(Message::DropdownOpened)
+                                .on_close(Message::DropdownClosed)
                                 .style(theme::pick_list_style)
                                 .menu_style(theme::menu_style)
                                 .text_size(theme::font_size(11))

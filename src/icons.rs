@@ -262,3 +262,12 @@ pub const ICON_ASPECT_RATIO: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" v
   <path d="M7 15v-2a2 2 0 0 1 2-2h2"/>
   <path d="M17 9v2a2 2 0 0 1-2 2h-2"/>
 </svg>"#;
+
+pub const ICON_MOVE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <polyline points="5 9 2 12 5 15"/>
+  <polyline points="9 5 12 2 15 5"/>
+  <polyline points="15 19 12 22 9 19"/>
+  <polyline points="19 9 22 12 19 15"/>
+  <line x1="2" x2="22" y1="12" y2="12"/>
+  <line x1="12" x2="12" y1="2" y2="22"/>
+</svg>"#;
