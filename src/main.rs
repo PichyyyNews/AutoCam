@@ -2650,10 +2650,16 @@ impl AutoCamApp {
         .on_press(Message::DragWindow(window_id));
 
         // 2. Video Viewport
-        let content_fit = match self.fit_mode {
-            FitMode::Adaptive => ContentFit::Contain,
-            FitMode::Crop => ContentFit::Cover,
-            FitMode::Stretch => ContentFit::Fill,
+        let content_fit = if self.aspect_ratio != AspectRatioMode::Native && self.apply_aspect_to_output {
+            // Frame is already shaped (Adaptive/Crop/Stretch) to target Aspect Ratio in camera.rs;
+            // use Contain in the viewport so the window doesn't re-crop/distort the target ratio.
+            ContentFit::Contain
+        } else {
+            match self.fit_mode {
+                FitMode::Adaptive => ContentFit::Contain,
+                FitMode::Crop => ContentFit::Cover,
+                FitMode::Stretch => ContentFit::Fill,
+            }
         };
 
         let video_content: Element<'_, Message> = if let Some(ref handle) = self.image_handle {
