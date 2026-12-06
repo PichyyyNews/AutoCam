@@ -6,7 +6,13 @@ pub struct AudioDeviceInfo {
 
 impl std::fmt::Display for AudioDeviceInfo {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", self.name)
+        let mut chars = self.name.chars();
+        let truncated: String = chars.by_ref().take(18).collect();
+        if chars.next().is_some() {
+            write!(f, "{}…", truncated.trim_end())
+        } else {
+            write!(f, "{}", self.name)
+        }
     }
 }
 

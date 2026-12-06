@@ -1,19 +1,16 @@
-### 🚀 AutoCam v0.0.19: Aspect Ratio Framing & Adaptive / Crop / Stretch Scaling
+### 🚀 AutoCam v0.0.20: Responsive Title Bar & Adaptive Toolbar
 
-AutoCam v0.0.19 introduces full control over camera framing, aspect ratio presets, and resize scaling behavior across both the live viewport and recorded/captured outputs.
+AutoCam v0.0.20 upgrades the main window layout to be fully responsive at any window size — from wide desktop monitors down to compact `4:3`, `1:1`, or `9:16` portrait windows.
 
-#### 🔧 What's New in v0.0.19:
-- **Scaling / Fit Modes**:
-  - **Adaptive (Fit)**: Preserves the full camera sensor frame with clean letterbox/pillarbox framing when resizing or changing aspect ratios.
-  - **Crop (Fill)**: Center-crops the image to fill the target aspect ratio or window without distortion.
-  - **Stretch**: Stretches the image to fill the target frame/viewport.
-- **Aspect Ratio Presets**:
-  - Switch instantly between **Native**, **16:9** (Widescreen), **4:3** (Classic), **1:1** (Square), **9:16** (Vertical / Reels), and **21:9** (Ultrawide).
-- **Output & Preview Control**:
-  - **Apply to Output + Preview** or **Preview Only**: Choose whether Aspect Ratio & Scaling affect Snapshots, Video Recordings, and OBS Virtual Camera, or only the preview viewport.
-  - **Dynamic Lock Window Aspect Ratio & Snap Window**: Lock window resizing to the active aspect ratio or click **Snap Window** to resize the window cleanly to match.
-- **Main Toolbar Quick Buttons & Customization**:
-  - Added dedicated **Scaling / Fit Mode** and **Aspect Ratio** quick-cycle buttons to the main toolbar, both toggleable in **Settings → Application**.
+#### 🔧 What's New in v0.0.20:
+- **Single-Line Device Pickers (No More Text Wrapping)**:
+  - Camera and Microphone dropdowns cleanly truncate long device names (e.g. `Microphone (NVIDIA…`) so labels never wrap onto two lines or collide with dropdown arrows.
+- **Responsive Top Title Bar**:
+  - Dynamically adapts spacing, picker widths, and secondary elements (`AutoCam` title text, dividers, microphone picker) as the window narrows.
+  - Window controls (**PiP**, **Minimize**, **Maximize**, **Close**) always stay pinned to the right edge and never clip off-screen.
+- **Responsive Icon-First Bottom Toolbar**:
+  - Automatically switches text-plus-icon buttons (**Rotate**, **Zoom**, **Scaling / Fit Mode**, **Aspect Ratio**) to compact icon-only buttons with full descriptive tooltips when the window shrinks.
+  - Automatically wraps toolbar buttons cleanly onto two centered rows on narrow portrait windows (`< 540px`) so every control remains accessible.
 
 ---
 
@@ -28,34 +25,3 @@ AutoCam v0.0.19 introduces full control over camera framing, aspect ratio preset
 | **macOS Apple Silicon** | `autocam-macos-arm64.tar.gz` | Optimized for Apple Silicon M1/M2/M3/M4 |
 | **macOS Intel** | `autocam-macos-x86_64.tar.gz` | Optimized for older Intel-based Macs |
 | **Linux x86_64** | `autocam-linux-x86_64.tar.gz` | Native binary for Linux (Ubuntu, Debian, Fedora, Arch) with Wayland & X11 |
-
----
-
-### 💻 How to Run on Each Platform
-
-#### 🍏 macOS (Intel & Apple Silicon M1/M2/M3/M4)
-1. Download `autocam-macos-universal.tar.gz` (or architecture-specific `.tar.gz`) and extract it:
-   ```bash
-   tar -xvf autocam-macos-universal.tar.gz
-   chmod +x autocam
-   ```
-2. **First Run & Gatekeeper**: Remove quarantine attribute if needed:
-   ```bash
-   xattr -cr ./autocam
-   ./autocam
-   ```
-
-#### 🐧 Linux (Ubuntu, Debian, Fedora, Arch)
-1. Download `autocam-linux-x86_64.tar.gz` and extract it:
-   ```bash
-   tar -xvf autocam-linux-x86_64.tar.gz
-   chmod +x autocam
-   ```
-2. Ensure user has video permissions:
-   ```bash
-   sudo usermod -a -G video $USER
-   ```
-3. AutoCam natively supports both modern **Wayland** and **X11**.
-
-#### 🪟 Windows (10, 11, Windows N, Boot Camp)
-1. Download `autocam.exe` (or `autocam-x86.exe` for 32-bit systems) and double-click to launch directly. No runtime dependencies required.
