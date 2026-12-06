@@ -27,8 +27,22 @@ use iced::{
     Theme,
 };
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+static UI_THROTTLE_FOR_SECONDARY_WIN: AtomicBool = AtomicBool::new(false);
+
+fn cached_svg_handle(svg_str: &'static str) -> svg::Handle {
+    static CACHE: OnceLock<Mutex<std::collections::HashMap<usize, svg::Handle>>> = OnceLock::new();
+    let map = CACHE.get_or_init(|| Mutex::new(std::collections::HashMap::new()));
+    let key = svg_str.as_ptr() as usize;
+    let mut guard = map.lock().unwrap();
+    guard
+        .entry(key)
+        .or_insert_with(|| svg::Handle::from_memory(svg_str.as_bytes()))
+        .clone()
+}
 
 const APP_ICON_BYTES: &[u8] = include_bytes!("../public/icon.png");
 
@@ -496,6 +510,7 @@ pub struct AutoCamApp {
     aspect_ratio: AspectRatioMode,
     apply_aspect_to_output: bool,
     main_window_size: iced::Size,
+    settings_window_size: iced::Size,
     active_toolbar_popover: ToolbarPopover,
 }
 
@@ -644,6 +659,9 @@ fn camera_frame_stream() -> impl iced::futures::Stream<Item = Message> {
                     if let Some(f) = frame {
                         if output.send(Message::FrameReceived(f)).await.is_err() {
                             return;
+                        }
+                        if UI_THROTTLE_FOR_SECONDARY_WIN.load(Ordering::Relaxed) {
+                            tokio::time::sleep(Duration::from_millis(48)).await;
                         }
                     }
                 }
@@ -990,6 +1008,7 @@ impl AutoCamApp {
             aspect_ratio,
             apply_aspect_to_output,
             main_window_size: iced::Size::new(960.0, 600.0),
+            settings_window_size: iced::Size::new(860.0, 620.0),
             active_toolbar_popover: ToolbarPopover::None,
         };
 
@@ -1374,27 +1393,40 @@ impl AutoCamApp {
                 self.last_frame_instant = Some(now);
 
                 self.is_loading_camera = false;
-                self.image_handle = Some(image::Handle::from_rgba(
-                    frame.width,
-                    frame.height,
-                    frame.rgba.clone(),
-                ));
 
-                // If recording, feed frame to background video recorder
-                if self.is_recording {
-                    if let Some(ref rec) = self.video_recorder {
-                        rec.append_frame(Arc::new(frame.rgba.clone()));
+                let throttle = (self.settings_window_id.is_some()
+                    || self.album_window_id.is_some()
+                    || self.viewer_window_id.is_some())
+                    && !self.is_recording
+                    && !self.is_virtual_cam_active;
+                UI_THROTTLE_FOR_SECONDARY_WIN.store(throttle, Ordering::Relaxed);
+
+                // Share frame buffer with recorder/virtual cam via Arc without extra 8MB clones
+                if self.is_recording || self.is_virtual_cam_active {
+                    let shared = Arc::new(frame.rgba.clone());
+                    if self.is_recording {
+                        if let Some(ref rec) = self.video_recorder {
+                            rec.append_frame(Arc::clone(&shared));
+                        }
+                    }
+                    if self.is_virtual_cam_active {
+                        if let Some(ref bridge) = self.virtual_cam_bridge {
+                            bridge.send_frame(frame.width, frame.height, shared);
+                        }
                     }
                 }
 
-                // If virtual camera output is active, feed frame to virtual camera bridge
-                if self.is_virtual_cam_active {
-                    if let Some(ref bridge) = self.virtual_cam_bridge {
-                        bridge.send_frame(frame.width, frame.height, Arc::new(frame.rgba.clone()));
-                    }
-                }
-
-                self.latest_frame = Some(frame);
+                let w = frame.width;
+                let h = frame.height;
+                let face_rect = frame.face_rect;
+                // Move frame.rgba directly into image::Handle (zero-copy!)
+                self.image_handle = Some(image::Handle::from_rgba(w, h, frame.rgba));
+                self.latest_frame = Some(FramePayload {
+                    width: w,
+                    height: h,
+                    rgba: Vec::new(),
+                    face_rect,
+                });
                 Task::none()
             }
 
@@ -1987,7 +2019,9 @@ impl AutoCamApp {
             }
 
             Message::CaptureSnapshot => {
-                if let Some(ref frame) = self.latest_frame {
+                let latest = camera::get_global_frame_rx()
+                    .and_then(|rx| rx.borrow().clone());
+                if let Some(frame) = latest {
                     let _ = std::fs::create_dir_all(&self.captures_path);
                     let timestamp = SystemTime::now()
                         .duration_since(UNIX_EPOCH)
@@ -2458,7 +2492,9 @@ impl AutoCamApp {
             }
 
             Message::WindowResized(id, size) => {
-                if Some(id) == self.main_window_id {
+                if Some(id) == self.settings_window_id {
+                    self.settings_window_size = size;
+                } else if Some(id) == self.main_window_id {
                     self.main_window_size = size;
                     if size.width >= 780.0 {
                         self.active_toolbar_popover = ToolbarPopover::None;
@@ -4258,29 +4294,39 @@ impl AutoCamApp {
         )
         .on_press(Message::DragWindow(window_id));
 
-        // LEFT SIDEBAR: Desktop Settings Navigation matching standard system settings
-        let sidebar = container(
-            column![
+        let sw = self.settings_window_size.width;
+        let is_settings_compact = sw < 720.0;
+
+        // LEFT SIDEBAR (or Compact Top Tab Bar when narrow)
+        let sidebar_widget: Option<Element<'_, Message>> = if !is_settings_compact {
+            Some(
                 container(
-                    text("Settings")
-                        .size(theme::font_size(11))
-                        .color(theme::color_text_muted())
+                    column![
+                        container(
+                            text("Settings")
+                                .size(theme::font_size(11))
+                                .color(theme::color_text_muted())
+                        )
+                        .padding([4, 10]),
+                        sidebar_item(SettingsTab::General, "General", icons::ICON_CAMERA, self.settings_tab == SettingsTab::General),
+                        sidebar_item(SettingsTab::Application, "Application", icons::ICON_LAYOUT, self.settings_tab == SettingsTab::Application),
+                        sidebar_item(SettingsTab::Appearance, "Appearance", icons::ICON_PALETTE, self.settings_tab == SettingsTab::Appearance),
+                        sidebar_item(SettingsTab::Shortcuts, "Shortcuts", icons::ICON_KEYBOARD, self.settings_tab == SettingsTab::Shortcuts),
+                        sidebar_item(SettingsTab::Notifications, "Notifications", icons::ICON_BELL, self.settings_tab == SettingsTab::Notifications),
+                        sidebar_item(SettingsTab::Storage, "Storage & Data", icons::ICON_HARDDRIVE, self.settings_tab == SettingsTab::Storage),
+                        sidebar_item(SettingsTab::About, "About", icons::ICON_INFO, self.settings_tab == SettingsTab::About),
+                    ]
+                    .spacing(3)
+                    .padding([10, 8]),
                 )
-                .padding([4, 10]),
-                sidebar_item(SettingsTab::General, "General", icons::ICON_CAMERA, self.settings_tab == SettingsTab::General),
-                sidebar_item(SettingsTab::Application, "Application", icons::ICON_LAYOUT, self.settings_tab == SettingsTab::Application),
-                sidebar_item(SettingsTab::Appearance, "Appearance", icons::ICON_PALETTE, self.settings_tab == SettingsTab::Appearance),
-                sidebar_item(SettingsTab::Shortcuts, "Shortcuts", icons::ICON_KEYBOARD, self.settings_tab == SettingsTab::Shortcuts),
-                sidebar_item(SettingsTab::Notifications, "Notifications", icons::ICON_BELL, self.settings_tab == SettingsTab::Notifications),
-                sidebar_item(SettingsTab::Storage, "Storage & Data", icons::ICON_HARDDRIVE, self.settings_tab == SettingsTab::Storage),
-                sidebar_item(SettingsTab::About, "About", icons::ICON_INFO, self.settings_tab == SettingsTab::About),
-            ]
-            .spacing(3)
-            .padding([10, 8]),
-        )
-        .style(theme::sidebar_container_style)
-        .width(Length::Fixed(195.0))
-        .height(Fill);
+                .style(theme::sidebar_container_style)
+                .width(Length::Fixed(180.0))
+                .height(Fill)
+                .into(),
+            )
+        } else {
+            None
+        };
 
         let vertical_divider = container(Space::new().width(Length::Fixed(1.0)).height(Fill))
             .style(|_: &Theme| container::Style {
@@ -4359,139 +4405,158 @@ impl AutoCamApp {
                     container(
                         column![
                             row![
-                                text(format!("Digital Zoom: {:.2}x", self.zoom_level)).size(theme::font_size(11)).color(theme::color_text()),
+                                column![
+                                    text(format!("Digital Zoom: {:.2}x", self.zoom_level)).size(theme::font_size(12)).color(theme::color_text()),
+                                    text("Center-crop magnification from 1.0x to 4.0x").size(theme::font_size(10)).color(theme::color_text_muted()),
+                                ],
                                 Space::new().width(Fill),
                                 slider(1.0..=4.0, self.zoom_level, Message::SetZoom)
                                     .step(0.05)
                                     .style(theme::clean_slider_style)
-                                    .width(Length::Fixed(200.0)),
+                                    .width(Length::Fixed(if is_settings_compact { 150.0 } else { 200.0 })),
                             ]
-                            .align_y(Alignment::Center),
-                            row![
-                                text("Mirror Feed:").size(theme::font_size(11)).color(theme::color_text()),
-                                Space::new().width(Fill),
-                                button(text(if self.is_flip { "Mirrored [F]" } else { "Normal [F]" }).size(theme::font_size(11)))
-                                    .on_press(Message::ToggleFlip)
-                                    .style(theme::clean_button_style(self.is_flip, false))
-                                    .padding([3, 10]),
-                            ]
-                            .align_y(Alignment::Center),
-                            row![
-                                text("Rotation:").size(theme::font_size(11)).color(theme::color_text()),
-                                Space::new().width(Fill),
-                                button(text("0°").size(theme::font_size(11)))
-                                    .on_press(Message::SetRotation(0))
-                                    .style(theme::clean_button_style(self.rotation_deg == 0, false))
-                                    .padding([3, 8]),
-                                button(text("90°").size(theme::font_size(11)))
-                                    .on_press(Message::SetRotation(90))
-                                    .style(theme::clean_button_style(self.rotation_deg == 90, false))
-                                    .padding([3, 8]),
-                                button(text("180°").size(theme::font_size(11)))
-                                    .on_press(Message::SetRotation(180))
-                                    .style(theme::clean_button_style(self.rotation_deg == 180, false))
-                                    .padding([3, 8]),
-                                button(text("270°").size(theme::font_size(11)))
-                                    .on_press(Message::SetRotation(270))
-                                    .style(theme::clean_button_style(self.rotation_deg == 270, false))
-                                    .padding([3, 8]),
-                            ]
-                            .spacing(6)
-                            .align_y(Alignment::Center),
-                            row![
-                                text("Composition Grid:").size(theme::font_size(11)).color(theme::color_text()),
-                                Space::new().width(Fill),
-                                button(text("Off").size(theme::font_size(11)))
-                                    .on_press(Message::SetGridMode(GridMode::Off))
-                                    .style(theme::clean_button_style(self.grid_mode == GridMode::Off, false))
-                                    .padding([3, 8]),
-                                button(text("3x3 Thirds").size(theme::font_size(11)))
-                                    .on_press(Message::SetGridMode(GridMode::RuleOfThirds))
-                                    .style(theme::clean_button_style(self.grid_mode == GridMode::RuleOfThirds, false))
-                                    .padding([3, 8]),
-                                button(text("Crosshair").size(theme::font_size(11)))
-                                    .on_press(Message::SetGridMode(GridMode::CenterCrosshair))
-                                    .style(theme::clean_button_style(self.grid_mode == GridMode::CenterCrosshair, false))
-                                    .padding([3, 8]),
-                                button(text("Golden Ratio φ").size(theme::font_size(11)))
-                                    .on_press(Message::SetGridMode(GridMode::GoldenRatio))
-                                    .style(theme::clean_button_style(self.grid_mode == GridMode::GoldenRatio, false))
-                                    .padding([3, 8]),
-                                button(text("Safe 90%").size(theme::font_size(11)))
-                                    .on_press(Message::SetGridMode(GridMode::SafeMargin))
-                                    .style(theme::clean_button_style(self.grid_mode == GridMode::SafeMargin, false))
-                                    .padding([3, 8]),
-                            ]
-                            .spacing(6)
-                            .align_y(Alignment::Center),
-                            row![
-                                text("Aspect Ratio:").size(theme::font_size(11)).color(theme::color_text()),
-                                Space::new().width(Fill),
-                                button(text("Native").size(theme::font_size(11)))
-                                    .on_press(Message::SetAspectRatio(AspectRatioMode::Native))
-                                    .style(theme::clean_button_style(self.aspect_ratio == AspectRatioMode::Native, false))
-                                    .padding([3, 8]),
-                                button(text("16:9").size(theme::font_size(11)))
-                                    .on_press(Message::SetAspectRatio(AspectRatioMode::Ratio16x9))
-                                    .style(theme::clean_button_style(self.aspect_ratio == AspectRatioMode::Ratio16x9, false))
-                                    .padding([3, 8]),
-                                button(text("4:3").size(theme::font_size(11)))
-                                    .on_press(Message::SetAspectRatio(AspectRatioMode::Ratio4x3))
-                                    .style(theme::clean_button_style(self.aspect_ratio == AspectRatioMode::Ratio4x3, false))
-                                    .padding([3, 8]),
-                                button(text("1:1").size(theme::font_size(11)))
-                                    .on_press(Message::SetAspectRatio(AspectRatioMode::Ratio1x1))
-                                    .style(theme::clean_button_style(self.aspect_ratio == AspectRatioMode::Ratio1x1, false))
-                                    .padding([3, 8]),
-                                button(text("9:16").size(theme::font_size(11)))
-                                    .on_press(Message::SetAspectRatio(AspectRatioMode::Ratio9x16))
-                                    .style(theme::clean_button_style(self.aspect_ratio == AspectRatioMode::Ratio9x16, false))
-                                    .padding([3, 8]),
-                                button(text("21:9").size(theme::font_size(11)))
-                                    .on_press(Message::SetAspectRatio(AspectRatioMode::Ratio21x9))
-                                    .style(theme::clean_button_style(self.aspect_ratio == AspectRatioMode::Ratio21x9, false))
-                                    .padding([3, 8]),
-                            ]
-                            .spacing(6)
-                            .align_y(Alignment::Center),
-                            row![
-                                text("Scaling / Fit Mode:").size(theme::font_size(11)).color(theme::color_text()),
-                                Space::new().width(Fill),
-                                button(text("Adaptive (Fit)").size(theme::font_size(11)))
-                                    .on_press(Message::SetFitMode(FitMode::Adaptive))
-                                    .style(theme::clean_button_style(self.fit_mode == FitMode::Adaptive, false))
-                                    .padding([3, 8]),
-                                button(text("Crop (Fill)").size(theme::font_size(11)))
-                                    .on_press(Message::SetFitMode(FitMode::Crop))
-                                    .style(theme::clean_button_style(self.fit_mode == FitMode::Crop, false))
-                                    .padding([3, 8]),
-                                button(text("Stretch").size(theme::font_size(11)))
-                                    .on_press(Message::SetFitMode(FitMode::Stretch))
-                                    .style(theme::clean_button_style(self.fit_mode == FitMode::Stretch, false))
-                                    .padding([3, 8]),
-                            ]
-                            .spacing(6)
                             .align_y(Alignment::Center),
                             row![
                                 column![
-                                    text("Apply Aspect & Crop to Output:").size(theme::font_size(11)).color(theme::color_text()),
-                                    text("Applies selected aspect ratio & scaling to Snapshot, Recording & Virtual Cam").size(theme::font_size(10)).color(theme::color_text_muted()),
+                                    text("Mirror & Rotation").size(theme::font_size(12)).color(theme::color_text()),
+                                    text("Flip horizontally or rotate camera orientation").size(theme::font_size(10)).color(theme::color_text_muted()),
                                 ],
                                 Space::new().width(Fill),
+                                button(text(if self.is_flip { "Mirrored" } else { "Normal" }).size(theme::font_size(11)))
+                                    .on_press(Message::ToggleFlip)
+                                    .style(theme::clean_button_style(self.is_flip, false))
+                                    .padding([4, 10]),
+                                button(text("0°").size(theme::font_size(11)))
+                                    .on_press(Message::SetRotation(0))
+                                    .style(theme::clean_button_style(self.rotation_deg == 0, false))
+                                    .padding([4, 8]),
+                                button(text("90°").size(theme::font_size(11)))
+                                    .on_press(Message::SetRotation(90))
+                                    .style(theme::clean_button_style(self.rotation_deg == 90, false))
+                                    .padding([4, 8]),
+                                button(text("180°").size(theme::font_size(11)))
+                                    .on_press(Message::SetRotation(180))
+                                    .style(theme::clean_button_style(self.rotation_deg == 180, false))
+                                    .padding([4, 8]),
+                                button(text("270°").size(theme::font_size(11)))
+                                    .on_press(Message::SetRotation(270))
+                                    .style(theme::clean_button_style(self.rotation_deg == 270, false))
+                                    .padding([4, 8]),
+                            ]
+                            .spacing(5)
+                            .align_y(Alignment::Center),
+                            column![
+                                row![
+                                    text("Composition Grid Overlay").size(theme::font_size(12)).color(theme::color_text()),
+                                    Space::new().width(Fill),
+                                    text(self.grid_mode.label()).size(theme::font_size(10)).color(theme::color_text_muted()),
+                                ]
+                                .align_y(Alignment::Center),
+                                row![
+                                    button(text("Off").size(theme::font_size(11)))
+                                        .on_press(Message::SetGridMode(GridMode::Off))
+                                        .style(theme::clean_button_style(self.grid_mode == GridMode::Off, false))
+                                        .padding([4, 10]),
+                                    button(text("3x3 Thirds").size(theme::font_size(11)))
+                                        .on_press(Message::SetGridMode(GridMode::RuleOfThirds))
+                                        .style(theme::clean_button_style(self.grid_mode == GridMode::RuleOfThirds, false))
+                                        .padding([4, 10]),
+                                    button(text("Crosshair").size(theme::font_size(11)))
+                                        .on_press(Message::SetGridMode(GridMode::CenterCrosshair))
+                                        .style(theme::clean_button_style(self.grid_mode == GridMode::CenterCrosshair, false))
+                                        .padding([4, 10]),
+                                    button(text("Golden φ").size(theme::font_size(11)))
+                                        .on_press(Message::SetGridMode(GridMode::GoldenRatio))
+                                        .style(theme::clean_button_style(self.grid_mode == GridMode::GoldenRatio, false))
+                                        .padding([4, 10]),
+                                    button(text("Safe 90%").size(theme::font_size(11)))
+                                        .on_press(Message::SetGridMode(GridMode::SafeMargin))
+                                        .style(theme::clean_button_style(self.grid_mode == GridMode::SafeMargin, false))
+                                        .padding([4, 10]),
+                                ]
+                                .spacing(6),
+                            ]
+                            .spacing(6),
+                            column![
+                                row![
+                                    text("Aspect Ratio Framing").size(theme::font_size(12)).color(theme::color_text()),
+                                    Space::new().width(Fill),
+                                    text(self.aspect_ratio.label()).size(theme::font_size(10)).color(theme::color_text_muted()),
+                                ]
+                                .align_y(Alignment::Center),
+                                row![
+                                    button(text("Native").size(theme::font_size(11)))
+                                        .on_press(Message::SetAspectRatio(AspectRatioMode::Native))
+                                        .style(theme::clean_button_style(self.aspect_ratio == AspectRatioMode::Native, false))
+                                        .padding([4, 10]),
+                                    button(text("16:9").size(theme::font_size(11)))
+                                        .on_press(Message::SetAspectRatio(AspectRatioMode::Ratio16x9))
+                                        .style(theme::clean_button_style(self.aspect_ratio == AspectRatioMode::Ratio16x9, false))
+                                        .padding([4, 10]),
+                                    button(text("4:3").size(theme::font_size(11)))
+                                        .on_press(Message::SetAspectRatio(AspectRatioMode::Ratio4x3))
+                                        .style(theme::clean_button_style(self.aspect_ratio == AspectRatioMode::Ratio4x3, false))
+                                        .padding([4, 10]),
+                                    button(text("1:1").size(theme::font_size(11)))
+                                        .on_press(Message::SetAspectRatio(AspectRatioMode::Ratio1x1))
+                                        .style(theme::clean_button_style(self.aspect_ratio == AspectRatioMode::Ratio1x1, false))
+                                        .padding([4, 10]),
+                                    button(text("9:16").size(theme::font_size(11)))
+                                        .on_press(Message::SetAspectRatio(AspectRatioMode::Ratio9x16))
+                                        .style(theme::clean_button_style(self.aspect_ratio == AspectRatioMode::Ratio9x16, false))
+                                        .padding([4, 10]),
+                                    button(text("21:9").size(theme::font_size(11)))
+                                        .on_press(Message::SetAspectRatio(AspectRatioMode::Ratio21x9))
+                                        .style(theme::clean_button_style(self.aspect_ratio == AspectRatioMode::Ratio21x9, false))
+                                        .padding([4, 10]),
+                                ]
+                                .spacing(6),
+                            ]
+                            .spacing(6),
+                            column![
+                                row![
+                                    text("Scaling / Fit Mode").size(theme::font_size(12)).color(theme::color_text()),
+                                    Space::new().width(Fill),
+                                    text("How image fits when resized or cropped").size(theme::font_size(10)).color(theme::color_text_muted()),
+                                ]
+                                .align_y(Alignment::Center),
+                                row![
+                                    button(text("Adaptive (Fit)").size(theme::font_size(11)))
+                                        .on_press(Message::SetFitMode(FitMode::Adaptive))
+                                        .style(theme::clean_button_style(self.fit_mode == FitMode::Adaptive, false))
+                                        .padding([4, 10]),
+                                    button(text("Crop (Fill)").size(theme::font_size(11)))
+                                        .on_press(Message::SetFitMode(FitMode::Crop))
+                                        .style(theme::clean_button_style(self.fit_mode == FitMode::Crop, false))
+                                        .padding([4, 10]),
+                                    button(text("Stretch").size(theme::font_size(11)))
+                                        .on_press(Message::SetFitMode(FitMode::Stretch))
+                                        .style(theme::clean_button_style(self.fit_mode == FitMode::Stretch, false))
+                                        .padding([4, 10]),
+                                ]
+                                .spacing(6),
+                            ]
+                            .spacing(6),
+                            row![
+                                column![
+                                    text("Apply Aspect & Crop to Output").size(theme::font_size(12)).color(theme::color_text()),
+                                    text("Applies framing to Snapshot, Video Recording & Virtual Cam").size(theme::font_size(10)).color(theme::color_text_muted()),
+                                ]
+                                .width(Fill),
                                 button(text("Snap Window").size(theme::font_size(11)))
                                     .on_press(Message::SnapWindowToAspect)
                                     .style(theme::clean_button_style(false, false))
-                                    .padding([3, 10]),
+                                    .padding([4, 10]),
                                 button(text(if self.apply_aspect_to_output { "Output + Preview" } else { "Preview Only" }).size(theme::font_size(11)))
                                     .on_press(Message::ToggleApplyAspectToOutput)
                                     .style(theme::clean_button_style(self.apply_aspect_to_output, false))
-                                    .padding([3, 10]),
+                                    .padding([4, 10]),
                             ]
                             .spacing(6)
                             .align_y(Alignment::Center),
                         ]
-                        .spacing(8)
-                        .padding([10, 14]),
+                        .spacing(12)
+                        .padding([12, 16]),
                     )
                     .style(theme::settings_inner_box_style)
                     .width(Fill),
@@ -5466,7 +5531,7 @@ impl AutoCamApp {
                             row![
                                 text("Version:").size(theme::font_size(11)).color(theme::color_text()),
                                 Space::new().width(Fill),
-                                text("AutoCam v0.0.17 (Official)").size(theme::font_size(11)).color(theme::color_text_muted()),
+                                text(concat!("AutoCam v", env!("CARGO_PKG_VERSION"), " (Official)")).size(theme::font_size(11)).color(theme::color_text_muted()),
                             ],
                             row![
                                 text("Architecture & OS:").size(theme::font_size(11)).color(theme::color_text()),
@@ -5576,18 +5641,72 @@ impl AutoCamApp {
                 bottom_actions,
             ]
             .spacing(16)
-            .padding([16, 20]),
+            .padding(if is_settings_compact { [12, 14] } else { [16, 20] }),
         )
         .width(Fill)
         .height(Fill);
 
-        let main_body = row![
-            sidebar,
-            vertical_divider,
-            right_scroll_body,
-        ]
-        .width(Fill)
-        .height(Fill);
+        let main_body: Element<'_, Message> = if let Some(sb) = sidebar_widget {
+            row![
+                sb,
+                vertical_divider,
+                right_scroll_body,
+            ]
+            .width(Fill)
+            .height(Fill)
+            .into()
+        } else {
+            let compact_tab_bar = container(
+                column![
+                    row![
+                        button(text("General").size(theme::font_size(10)))
+                            .on_press(Message::SetSettingsTab(SettingsTab::General))
+                            .style(theme::clean_button_style(self.settings_tab == SettingsTab::General, false))
+                            .padding([4, 8]),
+                        button(text("App").size(theme::font_size(10)))
+                            .on_press(Message::SetSettingsTab(SettingsTab::Application))
+                            .style(theme::clean_button_style(self.settings_tab == SettingsTab::Application, false))
+                            .padding([4, 8]),
+                        button(text("Appearance").size(theme::font_size(10)))
+                            .on_press(Message::SetSettingsTab(SettingsTab::Appearance))
+                            .style(theme::clean_button_style(self.settings_tab == SettingsTab::Appearance, false))
+                            .padding([4, 8]),
+                        button(text("Shortcuts").size(theme::font_size(10)))
+                            .on_press(Message::SetSettingsTab(SettingsTab::Shortcuts))
+                            .style(theme::clean_button_style(self.settings_tab == SettingsTab::Shortcuts, false))
+                            .padding([4, 8]),
+                    ]
+                    .spacing(4),
+                    row![
+                        button(text("Notify").size(theme::font_size(10)))
+                            .on_press(Message::SetSettingsTab(SettingsTab::Notifications))
+                            .style(theme::clean_button_style(self.settings_tab == SettingsTab::Notifications, false))
+                            .padding([4, 8]),
+                        button(text("Storage").size(theme::font_size(10)))
+                            .on_press(Message::SetSettingsTab(SettingsTab::Storage))
+                            .style(theme::clean_button_style(self.settings_tab == SettingsTab::Storage, false))
+                            .padding([4, 8]),
+                        button(text("About").size(theme::font_size(10)))
+                            .on_press(Message::SetSettingsTab(SettingsTab::About))
+                            .style(theme::clean_button_style(self.settings_tab == SettingsTab::About, false))
+                            .padding([4, 8]),
+                    ]
+                    .spacing(4),
+                ]
+                .spacing(4)
+                .padding([6, 12]),
+            )
+            .style(theme::sidebar_container_style)
+            .width(Fill);
+
+            column![
+                compact_tab_bar,
+                right_scroll_body,
+            ]
+            .width(Fill)
+            .height(Fill)
+            .into()
+        };
 
         let content = column![header, main_body]
             .width(Fill)
@@ -5708,7 +5827,7 @@ fn sidebar_item<'a>(
     icon_svg: &'static str,
     is_active: bool,
 ) -> Element<'a, Message> {
-    let icon = svg(svg::Handle::from_memory(icon_svg.as_bytes()))
+    let icon = svg(cached_svg_handle(icon_svg))
         .width(Length::Fixed(16.0))
         .height(Length::Fixed(16.0))
         .style(move |_theme, _status| svg::Style {
@@ -5853,7 +5972,7 @@ fn render_svg<'a>(
     _is_active: bool,
     _is_danger: bool,
 ) -> Element<'a, Message> {
-    svg(svg::Handle::from_memory(svg_str.as_bytes()))
+    svg(cached_svg_handle(svg_str))
         .width(Length::Fixed(size))
         .height(Length::Fixed(size))
         .style(|_theme, _status| svg::Style {
