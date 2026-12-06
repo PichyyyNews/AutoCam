@@ -614,11 +614,7 @@ pub fn media_menu_style(_theme: &Theme) -> container::Style {
             width: 1.0,
             radius: RADIUS_SM,
         },
-        shadow: Shadow {
-            color: Color::from_rgba(0.0, 0.0, 0.0, if is_dark() { 0.85 } else { 0.15 }),
-            offset: iced::Vector::new(0.0, 4.0),
-            blur_radius: 14.0,
-        },
+        shadow: Shadow::default(),
         text_color: Some(color_text()),
         ..Default::default()
     }
@@ -662,11 +658,7 @@ pub fn menu_style(_theme: &Theme) -> menu::Style {
             width: 1.0,
             radius: RADIUS_SM,
         },
-        shadow: Shadow {
-            color: Color::from_rgba(0.0, 0.0, 0.0, if is_dark() { 0.8 } else { 0.12 }),
-            offset: iced::Vector::new(0.0, 4.0),
-            blur_radius: 12.0,
-        },
+        shadow: Shadow::default(),
         selected_text_color: Color::WHITE,
         selected_background: Background::Color(if get_accent_color() == AccentColor::Zinc {
             color_active_bg()
@@ -728,11 +720,7 @@ pub fn tooltip_image_preview_style(_theme: &Theme) -> container::Style {
             width: 1.0,
             radius: RADIUS_SM,
         },
-        shadow: Shadow {
-            color: Color::from_rgba(0.0, 0.0, 0.0, 0.8),
-            offset: iced::Vector::new(0.0, 4.0),
-            blur_radius: 12.0,
-        },
+        shadow: Shadow::default(),
         ..Default::default()
     }
 }
