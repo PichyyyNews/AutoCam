@@ -106,6 +106,133 @@ impl AntiFlickerMode {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FitMode {
+    Adaptive,
+    Crop,
+    Stretch,
+}
+
+impl FitMode {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Adaptive => "Adaptive (Fit)",
+            Self::Crop => "Crop (Fill)",
+            Self::Stretch => "Stretch",
+        }
+    }
+
+    pub fn short_label(&self) -> &'static str {
+        match self {
+            Self::Adaptive => "Adaptive",
+            Self::Crop => "Crop",
+            Self::Stretch => "Stretch",
+        }
+    }
+
+    pub fn next(&self) -> Self {
+        match self {
+            Self::Adaptive => Self::Crop,
+            Self::Crop => Self::Stretch,
+            Self::Stretch => Self::Adaptive,
+        }
+    }
+
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Adaptive => "adaptive",
+            Self::Crop => "crop",
+            Self::Stretch => "stretch",
+        }
+    }
+
+    pub fn from_str(s: &str) -> Self {
+        match s {
+            "crop" => Self::Crop,
+            "stretch" => Self::Stretch,
+            _ => Self::Adaptive,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AspectRatioMode {
+    Native,
+    Ratio16x9,
+    Ratio4x3,
+    Ratio1x1,
+    Ratio9x16,
+    Ratio21x9,
+}
+
+impl AspectRatioMode {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Native => "Native (Sensor)",
+            Self::Ratio16x9 => "16:9 Widescreen",
+            Self::Ratio4x3 => "4:3 Classic",
+            Self::Ratio1x1 => "1:1 Square",
+            Self::Ratio9x16 => "9:16 Vertical",
+            Self::Ratio21x9 => "21:9 Ultrawide",
+        }
+    }
+
+    pub fn short_label(&self) -> &'static str {
+        match self {
+            Self::Native => "Native",
+            Self::Ratio16x9 => "16:9",
+            Self::Ratio4x3 => "4:3",
+            Self::Ratio1x1 => "1:1",
+            Self::Ratio9x16 => "9:16",
+            Self::Ratio21x9 => "21:9",
+        }
+    }
+
+    pub fn ratio(&self) -> Option<f32> {
+        match self {
+            Self::Native => None,
+            Self::Ratio16x9 => Some(16.0 / 9.0),
+            Self::Ratio4x3 => Some(4.0 / 3.0),
+            Self::Ratio1x1 => Some(1.0),
+            Self::Ratio9x16 => Some(9.0 / 16.0),
+            Self::Ratio21x9 => Some(21.0 / 9.0),
+        }
+    }
+
+    pub fn next(&self) -> Self {
+        match self {
+            Self::Native => Self::Ratio16x9,
+            Self::Ratio16x9 => Self::Ratio4x3,
+            Self::Ratio4x3 => Self::Ratio1x1,
+            Self::Ratio1x1 => Self::Ratio9x16,
+            Self::Ratio9x16 => Self::Ratio21x9,
+            Self::Ratio21x9 => Self::Native,
+        }
+    }
+
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Native => "native",
+            Self::Ratio16x9 => "16:9",
+            Self::Ratio4x3 => "4:3",
+            Self::Ratio1x1 => "1:1",
+            Self::Ratio9x16 => "9:16",
+            Self::Ratio21x9 => "21:9",
+        }
+    }
+
+    pub fn from_str(s: &str) -> Self {
+        match s {
+            "16:9" => Self::Ratio16x9,
+            "4:3" => Self::Ratio4x3,
+            "1:1" => Self::Ratio1x1,
+            "9:16" => Self::Ratio9x16,
+            "21:9" => Self::Ratio21x9,
+            _ => Self::Native,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct FramePayload {
     pub width: u32,
@@ -139,6 +266,9 @@ pub struct ProcessingConfig {
     pub manual_kelvin: u32,
     pub iso_gain: f32,
     pub color_profile: ColorProfile,
+    pub fit_mode: FitMode,
+    pub aspect_ratio: AspectRatioMode,
+    pub apply_aspect_to_output: bool,
 }
 
 impl Default for ProcessingConfig {
@@ -167,6 +297,9 @@ impl Default for ProcessingConfig {
             manual_kelvin: 5500,
             iso_gain: 1.0,
             color_profile: ColorProfile::Neutral,
+            fit_mode: FitMode::Adaptive,
+            aspect_ratio: AspectRatioMode::Native,
+            apply_aspect_to_output: true,
         }
     }
 }
@@ -200,6 +333,9 @@ pub enum CameraControl {
     SetManualKelvin(u32),
     SetIsoGain(f32),
     SetColorProfile(ColorProfile),
+    SetFitMode(FitMode),
+    SetAspectRatio(AspectRatioMode),
+    SetApplyAspectToOutput(bool),
     ResetDefaults,
     Stop,
 }
@@ -693,6 +829,19 @@ fn run_realtime_camera_pipeline(
                         }
                     }
 
+                    // 3.3 Aspect Ratio & Fit Mode Output Framing
+                    let (final_w, final_h, mut final_pixels) = if cfg.apply_aspect_to_output {
+                        apply_aspect_framing(
+                            final_pixels,
+                            final_w,
+                            final_h,
+                            cfg.aspect_ratio,
+                            cfg.fit_mode,
+                        )
+                    } else {
+                        (final_w, final_h, final_pixels)
+                    };
+
                     // 4. Presenter Face Detection HUD tracking
                     let face_rect = if cfg.enable_face_detect {
                         let rect = face_tracker.update(&final_pixels, final_w, final_h);
@@ -782,6 +931,9 @@ fn run_realtime_camera_pipeline(
                 CameraControl::SetManualKelvin(k) => c.manual_kelvin = k,
                 CameraControl::SetIsoGain(iso) => c.iso_gain = iso,
                 CameraControl::SetColorProfile(cp) => c.color_profile = cp,
+                CameraControl::SetFitMode(fm) => c.fit_mode = fm,
+                CameraControl::SetAspectRatio(ar) => c.aspect_ratio = ar,
+                CameraControl::SetApplyAspectToOutput(apply) => c.apply_aspect_to_output = apply,
                 CameraControl::ResetDefaults => {
                     *c = ProcessingConfig::default();
                 }
@@ -1120,4 +1272,157 @@ pub fn kelvin_to_rgb_gain(kelvin: u32) -> (f32, f32, f32) {
     let norm_g = (g.clamp(0.0, 255.0) / 255.0) / 0.98;
     let norm_b = (b.clamp(0.0, 255.0) / 255.0) / 0.96;
     (norm_r.clamp(0.5, 1.8), norm_g.clamp(0.5, 1.8), norm_b.clamp(0.5, 1.8))
+}
+
+/// Applies Aspect Ratio & Fit Mode framing to the RGBA frame (Crop, Adaptive Letterbox/Pillarbox, or Stretch).
+/// Dimensions are always rounded to even numbers (>= 2) for hardware/software video encoder compatibility.
+pub fn apply_aspect_framing(
+    pixels: Vec<u8>,
+    width: u32,
+    height: u32,
+    aspect: AspectRatioMode,
+    fit_mode: FitMode,
+) -> (u32, u32, Vec<u8>) {
+    let target_ratio = match aspect.ratio() {
+        Some(r) if width >= 2 && height >= 2 => r,
+        _ => return (width, height, pixels),
+    };
+
+    let src_ratio = width as f32 / height as f32;
+    if (src_ratio - target_ratio).abs() < 0.01 {
+        return (width, height, pixels);
+    }
+
+    match fit_mode {
+        FitMode::Crop => {
+            let (crop_w, crop_h) = if src_ratio > target_ratio {
+                let cw = (((height as f32 * target_ratio).round() as u32) & !1).clamp(2, width);
+                (cw, height & !1)
+            } else {
+                let ch = (((width as f32 / target_ratio).round() as u32) & !1).clamp(2, height);
+                (width & !1, ch)
+            };
+
+            let x_off = ((width - crop_w) / 2) as usize;
+            let y_off = ((height - crop_h) / 2) as usize;
+            let row_bytes = (crop_w as usize) * 4;
+            let src_stride = (width as usize) * 4;
+            let mut out = vec![0u8; (crop_w as usize) * (crop_h as usize) * 4];
+
+            for y in 0..(crop_h as usize) {
+                let src_start = (y_off + y) * src_stride + x_off * 4;
+                let dst_start = y * row_bytes;
+                if src_start + row_bytes <= pixels.len() {
+                    out[dst_start..dst_start + row_bytes]
+                        .copy_from_slice(&pixels[src_start..src_start + row_bytes]);
+                }
+            }
+            (crop_w, crop_h, out)
+        }
+        FitMode::Adaptive => {
+            let (out_w, out_h) = if src_ratio > target_ratio {
+                let oh = (((width as f32 / target_ratio).round() as u32) & !1).max(height).max(2);
+                (width & !1, oh)
+            } else {
+                let ow = (((height as f32 * target_ratio).round() as u32) & !1).max(width).max(2);
+                (ow, height & !1)
+            };
+
+            let copy_w = width.min(out_w) as usize;
+            let copy_h = height.min(out_h) as usize;
+            let x_off = ((out_w as usize) - copy_w) / 2;
+            let y_off = ((out_h as usize) - copy_h) / 2;
+            let row_bytes = copy_w * 4;
+            let src_stride = (width as usize) * 4;
+            let dst_stride = (out_w as usize) * 4;
+
+            // Black opaque RGBA canvas (0, 0, 0, 255)
+            let mut out = vec![0u8; (out_w as usize) * (out_h as usize) * 4];
+            for px in out.chunks_exact_mut(4) {
+                px[3] = 255;
+            }
+
+            for y in 0..copy_h {
+                let src_start = y * src_stride;
+                let dst_start = (y_off + y) * dst_stride + x_off * 4;
+                if src_start + row_bytes <= pixels.len() && dst_start + row_bytes <= out.len() {
+                    out[dst_start..dst_start + row_bytes]
+                        .copy_from_slice(&pixels[src_start..src_start + row_bytes]);
+                }
+            }
+            (out_w, out_h, out)
+        }
+        FitMode::Stretch => {
+            let (out_w, out_h) = if src_ratio > target_ratio {
+                let ow = (((height as f32 * target_ratio).round() as u32) & !1).max(2);
+                (ow, height & !1)
+            } else {
+                let oh = (((width as f32 / target_ratio).round() as u32) & !1).max(2);
+                (width & !1, oh)
+            };
+
+            let mut out = vec![0u8; (out_w as usize) * (out_h as usize) * 4];
+            let src_u32 = unsafe {
+                std::slice::from_raw_parts(pixels.as_ptr() as *const u32, pixels.len() / 4)
+            };
+            let dst_u32 = unsafe {
+                std::slice::from_raw_parts_mut(out.as_mut_ptr() as *mut u32, out.len() / 4)
+            };
+
+            let x_ratio = ((width as u64) << 16) / (out_w as u64);
+            let y_ratio = ((height as u64) << 16) / (out_h as u64);
+            let sw = width as usize;
+            let dw = out_w as usize;
+
+            for y in 0..(out_h as usize) {
+                let sy = ((y as u64 * y_ratio) >> 16) as usize;
+                let src_row = sy * sw;
+                let dst_row = y * dw;
+                for x in 0..dw {
+                    let sx = ((x as u64 * x_ratio) >> 16) as usize;
+                    dst_u32[dst_row + x] = src_u32[src_row + sx];
+                }
+            }
+            (out_w, out_h, out)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_aspect_framing_even_dimensions_and_ratios() {
+        let src_w = 1920u32;
+        let src_h = 1080u32;
+        let pixels = vec![128u8; (src_w * src_h * 4) as usize];
+
+        for aspect in [
+            AspectRatioMode::Native,
+            AspectRatioMode::Ratio16x9,
+            AspectRatioMode::Ratio4x3,
+            AspectRatioMode::Ratio1x1,
+            AspectRatioMode::Ratio9x16,
+            AspectRatioMode::Ratio21x9,
+        ] {
+            for fit in [FitMode::Adaptive, FitMode::Crop, FitMode::Stretch] {
+                let (w, h, out) = apply_aspect_framing(pixels.clone(), src_w, src_h, aspect, fit);
+                assert_eq!(w % 2, 0, "width must be even for {:?}/{:?}", aspect, fit);
+                assert_eq!(h % 2, 0, "height must be even for {:?}/{:?}", aspect, fit);
+                assert_eq!(out.len(), (w * h * 4) as usize);
+                if let Some(expected_r) = aspect.ratio() {
+                    let actual_r = w as f32 / h as f32;
+                    assert!(
+                        (actual_r - expected_r).abs() < 0.03,
+                        "ratio mismatch for {:?}/{:?}: got {}, expected {}",
+                        aspect,
+                        fit,
+                        actual_r,
+                        expected_r
+                    );
+                }
+            }
+        }
+    }
 }

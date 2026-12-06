@@ -10,8 +10,8 @@ mod theme;
 mod virtual_cam;
 
 use camera::{
-    AntiFlickerMode, CameraControl, CameraDeviceInfo, CameraManager, ColorProfile, DenoiseMode,
-    FramePayload, VideoResolution,
+    AntiFlickerMode, AspectRatioMode, CameraControl, CameraDeviceInfo, CameraManager, ColorProfile,
+    DenoiseMode, FitMode, FramePayload, VideoResolution,
 };
 use iced::futures::sink::SinkExt;
 use iced::keyboard::{self, key, Key};
@@ -311,6 +311,8 @@ pub enum ToolbarButtonKind {
     Ev,
     Grid,
     FaceHud,
+    FitMode,
+    AspectRatio,
     Fullscreen,
     AlbumStrip,
     Settings,
@@ -328,6 +330,8 @@ pub struct ToolbarVisibility {
     pub show_ev: bool,
     pub show_grid: bool,
     pub show_face_hud: bool,
+    pub show_fit_mode: bool,
+    pub show_aspect_ratio: bool,
     pub show_fullscreen: bool,
     pub show_album_strip: bool,
     pub show_settings: bool,
@@ -346,6 +350,8 @@ impl Default for ToolbarVisibility {
             show_ev: true,
             show_grid: true,
             show_face_hud: true,
+            show_fit_mode: true,
+            show_aspect_ratio: true,
             show_fullscreen: true,
             show_album_strip: true,
             show_settings: true,
@@ -479,6 +485,10 @@ pub struct AutoCamApp {
     notification_config: NotificationConfig,
     always_on_top: bool,
     keep_aspect_ratio: bool,
+    fit_mode: FitMode,
+    aspect_ratio: AspectRatioMode,
+    apply_aspect_to_output: bool,
+    main_window_size: iced::Size,
 }
 
 #[derive(Debug, Clone)]
@@ -601,6 +611,13 @@ pub enum Message {
     ToggleToolbarButton(ToolbarButtonKind),
     ToggleAlwaysOnTop,
     ToggleKeepAspectRatio,
+    CycleFitMode,
+    SetFitMode(FitMode),
+    CycleAspectRatio,
+    SetAspectRatio(AspectRatioMode),
+    ToggleApplyAspectToOutput,
+    SnapWindowToAspect,
+    WindowResized(window::Id, iced::Size),
 
     // Notification & Feedback Messages
     ToggleToastEnabled,
@@ -751,6 +768,12 @@ impl AutoCamApp {
             mgr.send(CameraControl::SetManualKelvin(manual_kelvin));
             mgr.send(CameraControl::SetIsoGain(iso_gain));
             mgr.send(CameraControl::SetColorProfile(color_profile));
+            let fit_mode_init = db_cfg.get("fit_mode").map(|s| FitMode::from_str(s)).unwrap_or(FitMode::Adaptive);
+            let aspect_ratio_init = db_cfg.get("aspect_ratio").map(|s| AspectRatioMode::from_str(s)).unwrap_or(AspectRatioMode::Native);
+            let apply_aspect_init = db_cfg.get("apply_aspect_to_output").map(|v| v == "true").unwrap_or(true);
+            mgr.send(CameraControl::SetFitMode(fit_mode_init));
+            mgr.send(CameraControl::SetAspectRatio(aspect_ratio_init));
+            mgr.send(CameraControl::SetApplyAspectToOutput(apply_aspect_init));
             Some(mgr)
         } else {
             None
@@ -828,6 +851,8 @@ impl AutoCamApp {
             show_ev: db_cfg.get("show_btn_ev").map(|v| v == "true").unwrap_or(true),
             show_grid: db_cfg.get("show_btn_grid").map(|v| v == "true").unwrap_or(true),
             show_face_hud: db_cfg.get("show_btn_face_hud").map(|v| v == "true").unwrap_or(true),
+            show_fit_mode: db_cfg.get("show_btn_fit_mode").map(|v| v == "true").unwrap_or(true),
+            show_aspect_ratio: db_cfg.get("show_btn_aspect_ratio").map(|v| v == "true").unwrap_or(true),
             show_fullscreen: db_cfg.get("show_btn_fullscreen").map(|v| v == "true").unwrap_or(true),
             show_album_strip: db_cfg.get("show_btn_album_strip").map(|v| v == "true").unwrap_or(true),
             show_settings: db_cfg.get("show_btn_settings").map(|v| v == "true").unwrap_or(true),
@@ -841,6 +866,9 @@ impl AutoCamApp {
 
         let always_on_top = db_cfg.get("always_on_top").map(|v| v == "true").unwrap_or(false);
         let keep_aspect_ratio = db_cfg.get("keep_aspect_ratio").map(|v| v == "true").unwrap_or(false);
+        let fit_mode = db_cfg.get("fit_mode").map(|s| FitMode::from_str(s)).unwrap_or(FitMode::Adaptive);
+        let aspect_ratio = db_cfg.get("aspect_ratio").map(|s| AspectRatioMode::from_str(s)).unwrap_or(AspectRatioMode::Native);
+        let apply_aspect_to_output = db_cfg.get("apply_aspect_to_output").map(|v| v == "true").unwrap_or(true);
 
         let app = Self {
             main_window_id: Some(main_id),
@@ -948,6 +976,10 @@ impl AutoCamApp {
             notification_config,
             always_on_top,
             keep_aspect_ratio,
+            fit_mode,
+            aspect_ratio,
+            apply_aspect_to_output,
+            main_window_size: iced::Size::new(960.0, 600.0),
         };
 
         (app, open_task.map(Message::MainWindowOpened))
@@ -958,8 +990,9 @@ impl AutoCamApp {
         let frame_sub = Subscription::run(camera_frame_stream);
         let keyboard_sub = keyboard::listen().map(Message::KeyboardEvent);
         let timer_sub = iced::time::every(Duration::from_secs(1)).map(|_| Message::RecordingTick);
+        let resize_sub = window::resize_events().map(|(id, size)| Message::WindowResized(id, size));
 
-        let mut subs = vec![hotplug_sub, frame_sub, keyboard_sub, timer_sub];
+        let mut subs = vec![hotplug_sub, frame_sub, keyboard_sub, timer_sub, resize_sub];
 
         if self.viewer_window_id.is_some() {
             if let Some(ref v) = self.viewer_video_state {
@@ -2295,6 +2328,14 @@ impl AutoCamApp {
                         self.toolbar_visibility.show_face_hud = !self.toolbar_visibility.show_face_hud;
                         db::set("show_btn_face_hud", if self.toolbar_visibility.show_face_hud { "true" } else { "false" });
                     }
+                    ToolbarButtonKind::FitMode => {
+                        self.toolbar_visibility.show_fit_mode = !self.toolbar_visibility.show_fit_mode;
+                        db::set("show_btn_fit_mode", if self.toolbar_visibility.show_fit_mode { "true" } else { "false" });
+                    }
+                    ToolbarButtonKind::AspectRatio => {
+                        self.toolbar_visibility.show_aspect_ratio = !self.toolbar_visibility.show_aspect_ratio;
+                        db::set("show_btn_aspect_ratio", if self.toolbar_visibility.show_aspect_ratio { "true" } else { "false" });
+                    }
                     ToolbarButtonKind::Fullscreen => {
                         self.toolbar_visibility.show_fullscreen = !self.toolbar_visibility.show_fullscreen;
                         db::set("show_btn_fullscreen", if self.toolbar_visibility.show_fullscreen { "true" } else { "false" });
@@ -2325,6 +2366,104 @@ impl AutoCamApp {
             Message::ToggleKeepAspectRatio => {
                 self.keep_aspect_ratio = !self.keep_aspect_ratio;
                 db::set("keep_aspect_ratio", if self.keep_aspect_ratio { "true" } else { "false" });
+                Task::none()
+            }
+
+            Message::CycleFitMode => {
+                let next = self.fit_mode.next();
+                self.fit_mode = next;
+                db::set("fit_mode", next.as_str());
+                if let Some(ref mgr) = self.camera_manager {
+                    mgr.send(CameraControl::SetFitMode(next));
+                }
+                if self.notification_config.enable_toast {
+                    self.snapshot_toast = Some((format!("Scaling: {}", next.label()), Instant::now()));
+                }
+                Task::none()
+            }
+
+            Message::SetFitMode(mode) => {
+                self.fit_mode = mode;
+                db::set("fit_mode", mode.as_str());
+                if let Some(ref mgr) = self.camera_manager {
+                    mgr.send(CameraControl::SetFitMode(mode));
+                }
+                Task::none()
+            }
+
+            Message::CycleAspectRatio => {
+                let next = self.aspect_ratio.next();
+                self.aspect_ratio = next;
+                db::set("aspect_ratio", next.as_str());
+                if let Some(ref mgr) = self.camera_manager {
+                    mgr.send(CameraControl::SetAspectRatio(next));
+                }
+                if self.notification_config.enable_toast {
+                    self.snapshot_toast = Some((format!("Aspect Ratio: {}", next.label()), Instant::now()));
+                }
+                Task::none()
+            }
+
+            Message::SetAspectRatio(ar) => {
+                self.aspect_ratio = ar;
+                db::set("aspect_ratio", ar.as_str());
+                if let Some(ref mgr) = self.camera_manager {
+                    mgr.send(CameraControl::SetAspectRatio(ar));
+                }
+                Task::none()
+            }
+
+            Message::ToggleApplyAspectToOutput => {
+                self.apply_aspect_to_output = !self.apply_aspect_to_output;
+                db::set("apply_aspect_to_output", if self.apply_aspect_to_output { "true" } else { "false" });
+                if let Some(ref mgr) = self.camera_manager {
+                    mgr.send(CameraControl::SetApplyAspectToOutput(self.apply_aspect_to_output));
+                }
+                Task::none()
+            }
+
+            Message::SnapWindowToAspect => {
+                if let Some(id) = self.main_window_id {
+                    let ratio = self.aspect_ratio.ratio().unwrap_or_else(|| {
+                        if let Some(ref f) = self.latest_frame {
+                            if f.height > 0 { f.width as f32 / f.height as f32 } else { 16.0 / 9.0 }
+                        } else {
+                            16.0 / 9.0
+                        }
+                    });
+                    let chrome_h = 80.0;
+                    let target_w = if ratio < 1.0 {
+                        // Portrait (e.g. 9:16): keep comfortable height ~720px and derive width
+                        ((720.0 - chrome_h) * ratio).clamp(320.0, 960.0)
+                    } else {
+                        self.main_window_size.width.clamp(560.0, 1280.0)
+                    };
+                    let target_h = (target_w / ratio + chrome_h).clamp(300.0, 960.0);
+                    self.main_window_size = iced::Size::new(target_w, target_h);
+                    window::resize(id, self.main_window_size)
+                } else {
+                    Task::none()
+                }
+            }
+
+            Message::WindowResized(id, size) => {
+                if Some(id) == self.main_window_id {
+                    self.main_window_size = size;
+                    if self.keep_aspect_ratio && !self.is_fullscreen && !self.is_pip {
+                        let ratio = self.aspect_ratio.ratio().unwrap_or_else(|| {
+                            if let Some(ref f) = self.latest_frame {
+                                if f.height > 0 { f.width as f32 / f.height as f32 } else { 16.0 / 9.0 }
+                            } else {
+                                16.0 / 9.0
+                            }
+                        });
+                        let chrome_h = 80.0;
+                        let target_h = (size.width / ratio + chrome_h).max(260.0);
+                        if (size.height - target_h).abs() > 4.0 {
+                            return window::resize(id, iced::Size::new(size.width, target_h));
+                        }
+                    }
+                }
                 Task::none()
             }
 
@@ -2479,12 +2618,49 @@ impl AutoCamApp {
         .on_press(Message::DragWindow(window_id));
 
         // 2. Video Viewport
+        let content_fit = match self.fit_mode {
+            FitMode::Adaptive => ContentFit::Contain,
+            FitMode::Crop => ContentFit::Cover,
+            FitMode::Stretch => ContentFit::Fill,
+        };
+
         let video_content: Element<'_, Message> = if let Some(ref handle) = self.image_handle {
-            image(handle)
-                .content_fit(ContentFit::Contain)
+            let img = image(handle)
+                .content_fit(content_fit)
                 .width(Fill)
-                .height(Fill)
-                .into()
+                .height(Fill);
+
+            if !self.apply_aspect_to_output {
+                if let Some(target_r) = self.aspect_ratio.ratio() {
+                    let avail_w = self.main_window_size.width.max(320.0);
+                    let avail_h = (self.main_window_size.height - 80.0).max(200.0);
+                    let (box_w, box_h) = if avail_w / avail_h > target_r {
+                        (Length::Fixed((avail_h * target_r).max(100.0)), Fill)
+                    } else {
+                        (Fill, Length::Fixed((avail_w / target_r).max(100.0)))
+                    };
+                    container(
+                        container(img)
+                            .width(box_w)
+                            .height(box_h)
+                            .clip(true)
+                            .style(|_: &Theme| container::Style {
+                                background: Some(Background::Color(Color::BLACK)),
+                                ..Default::default()
+                            }),
+                    )
+                    .center(Fill)
+                    .style(|_: &Theme| container::Style {
+                        background: Some(Background::Color(Color::BLACK)),
+                        ..Default::default()
+                    })
+                    .into()
+                } else {
+                    img.into()
+                }
+            } else {
+                img.into()
+            }
         } else {
             container(
                 column![
@@ -2993,12 +3169,58 @@ impl AutoCamApp {
             ));
         }
         if (self.toolbar_visibility.show_grid || self.toolbar_visibility.show_face_hud)
-            && self.toolbar_visibility.show_fullscreen
+            && (self.toolbar_visibility.show_fit_mode
+                || self.toolbar_visibility.show_aspect_ratio
+                || self.toolbar_visibility.show_fullscreen)
         {
             toolbar_items.push(toolbar_divider());
         }
 
-        // Group 5: View Mode
+        // Group 5: View Framing, Aspect Ratio & Fullscreen
+        if self.toolbar_visibility.show_fit_mode {
+            let fit_btn = tooltip(
+                button(
+                    row![
+                        render_svg(icons::ICON_SCALING, 15.0, self.fit_mode != FitMode::Adaptive, false),
+                        text(self.fit_mode.short_label())
+                            .size(11)
+                            .color(theme::color_text()),
+                    ]
+                    .spacing(4)
+                    .align_y(Alignment::Center),
+                )
+                .on_press(Message::CycleFitMode)
+                .style(theme::clean_button_style(self.fit_mode != FitMode::Adaptive, false))
+                .padding([4, 8]),
+                container(text(format!("Scaling Mode: {} (Click to cycle)", self.fit_mode.label())).size(11))
+                    .padding([4, 8])
+                    .style(theme::tooltip_style),
+                tooltip::Position::Top,
+            );
+            toolbar_items.push(fit_btn.into());
+        }
+        if self.toolbar_visibility.show_aspect_ratio {
+            let aspect_btn = tooltip(
+                button(
+                    row![
+                        render_svg(icons::ICON_ASPECT_RATIO, 15.0, self.aspect_ratio != AspectRatioMode::Native, false),
+                        text(self.aspect_ratio.short_label())
+                            .size(11)
+                            .color(theme::color_text()),
+                    ]
+                    .spacing(4)
+                    .align_y(Alignment::Center),
+                )
+                .on_press(Message::CycleAspectRatio)
+                .style(theme::clean_button_style(self.aspect_ratio != AspectRatioMode::Native, false))
+                .padding([4, 8]),
+                container(text(format!("Aspect Ratio: {} (Click to cycle)", self.aspect_ratio.label())).size(11))
+                    .padding([4, 8])
+                    .style(theme::tooltip_style),
+                tooltip::Position::Top,
+            );
+            toolbar_items.push(aspect_btn.into());
+        }
         if self.toolbar_visibility.show_fullscreen {
             toolbar_items.push(render_icon_btn(
                 if self.is_fullscreen { icons::ICON_MINIMIZE_2 } else { icons::ICON_MAXIMIZE },
@@ -3820,6 +4042,71 @@ impl AutoCamApp {
                             ]
                             .spacing(6)
                             .align_y(Alignment::Center),
+                            row![
+                                text("Aspect Ratio:").size(theme::font_size(11)).color(theme::color_text()),
+                                Space::new().width(Fill),
+                                button(text("Native").size(theme::font_size(11)))
+                                    .on_press(Message::SetAspectRatio(AspectRatioMode::Native))
+                                    .style(theme::clean_button_style(self.aspect_ratio == AspectRatioMode::Native, false))
+                                    .padding([3, 8]),
+                                button(text("16:9").size(theme::font_size(11)))
+                                    .on_press(Message::SetAspectRatio(AspectRatioMode::Ratio16x9))
+                                    .style(theme::clean_button_style(self.aspect_ratio == AspectRatioMode::Ratio16x9, false))
+                                    .padding([3, 8]),
+                                button(text("4:3").size(theme::font_size(11)))
+                                    .on_press(Message::SetAspectRatio(AspectRatioMode::Ratio4x3))
+                                    .style(theme::clean_button_style(self.aspect_ratio == AspectRatioMode::Ratio4x3, false))
+                                    .padding([3, 8]),
+                                button(text("1:1").size(theme::font_size(11)))
+                                    .on_press(Message::SetAspectRatio(AspectRatioMode::Ratio1x1))
+                                    .style(theme::clean_button_style(self.aspect_ratio == AspectRatioMode::Ratio1x1, false))
+                                    .padding([3, 8]),
+                                button(text("9:16").size(theme::font_size(11)))
+                                    .on_press(Message::SetAspectRatio(AspectRatioMode::Ratio9x16))
+                                    .style(theme::clean_button_style(self.aspect_ratio == AspectRatioMode::Ratio9x16, false))
+                                    .padding([3, 8]),
+                                button(text("21:9").size(theme::font_size(11)))
+                                    .on_press(Message::SetAspectRatio(AspectRatioMode::Ratio21x9))
+                                    .style(theme::clean_button_style(self.aspect_ratio == AspectRatioMode::Ratio21x9, false))
+                                    .padding([3, 8]),
+                            ]
+                            .spacing(6)
+                            .align_y(Alignment::Center),
+                            row![
+                                text("Scaling / Fit Mode:").size(theme::font_size(11)).color(theme::color_text()),
+                                Space::new().width(Fill),
+                                button(text("Adaptive (Fit)").size(theme::font_size(11)))
+                                    .on_press(Message::SetFitMode(FitMode::Adaptive))
+                                    .style(theme::clean_button_style(self.fit_mode == FitMode::Adaptive, false))
+                                    .padding([3, 8]),
+                                button(text("Crop (Fill)").size(theme::font_size(11)))
+                                    .on_press(Message::SetFitMode(FitMode::Crop))
+                                    .style(theme::clean_button_style(self.fit_mode == FitMode::Crop, false))
+                                    .padding([3, 8]),
+                                button(text("Stretch").size(theme::font_size(11)))
+                                    .on_press(Message::SetFitMode(FitMode::Stretch))
+                                    .style(theme::clean_button_style(self.fit_mode == FitMode::Stretch, false))
+                                    .padding([3, 8]),
+                            ]
+                            .spacing(6)
+                            .align_y(Alignment::Center),
+                            row![
+                                column![
+                                    text("Apply Aspect & Crop to Output:").size(theme::font_size(11)).color(theme::color_text()),
+                                    text("Applies selected aspect ratio & scaling to Snapshot, Recording & Virtual Cam").size(theme::font_size(10)).color(theme::color_text_muted()),
+                                ],
+                                Space::new().width(Fill),
+                                button(text("Snap Window").size(theme::font_size(11)))
+                                    .on_press(Message::SnapWindowToAspect)
+                                    .style(theme::clean_button_style(false, false))
+                                    .padding([3, 10]),
+                                button(text(if self.apply_aspect_to_output { "Output + Preview" } else { "Preview Only" }).size(theme::font_size(11)))
+                                    .on_press(Message::ToggleApplyAspectToOutput)
+                                    .style(theme::clean_button_style(self.apply_aspect_to_output, false))
+                                    .padding([3, 10]),
+                            ]
+                            .spacing(6)
+                            .align_y(Alignment::Center),
                         ]
                         .spacing(8)
                         .padding([10, 14]),
@@ -4293,11 +4580,13 @@ impl AutoCamApp {
                             .spacing(8),
                             row![
                                 toolbar_toggle_item("Face HUD Tracking", self.toolbar_visibility.show_face_hud, ToolbarButtonKind::FaceHud),
-                                toolbar_toggle_item("Fullscreen Toggle", self.toolbar_visibility.show_fullscreen, ToolbarButtonKind::Fullscreen),
-                                toolbar_toggle_item("Gallery Thumbnails", self.toolbar_visibility.show_album_strip, ToolbarButtonKind::AlbumStrip),
+                                toolbar_toggle_item("Scaling / Fit Mode", self.toolbar_visibility.show_fit_mode, ToolbarButtonKind::FitMode),
+                                toolbar_toggle_item("Aspect Ratio", self.toolbar_visibility.show_aspect_ratio, ToolbarButtonKind::AspectRatio),
                             ]
                             .spacing(8),
                             row![
+                                toolbar_toggle_item("Fullscreen Toggle", self.toolbar_visibility.show_fullscreen, ToolbarButtonKind::Fullscreen),
+                                toolbar_toggle_item("Gallery Thumbnails", self.toolbar_visibility.show_album_strip, ToolbarButtonKind::AlbumStrip),
                                 toolbar_toggle_item("Settings Gear", self.toolbar_visibility.show_settings, ToolbarButtonKind::Settings),
                             ]
                             .spacing(8),
@@ -4340,8 +4629,15 @@ impl AutoCamApp {
                                 Message::ToggleAlwaysOnTop,
                             ),
                             setting_toggle_row(
-                                "Lock Aspect Ratio (16:9):",
-                                "Maintains standard video widescreen proportions during manual window resize",
+                                match self.aspect_ratio {
+                                    AspectRatioMode::Native => "Lock Window Aspect Ratio (Native):",
+                                    AspectRatioMode::Ratio16x9 => "Lock Window Aspect Ratio (16:9):",
+                                    AspectRatioMode::Ratio4x3 => "Lock Window Aspect Ratio (4:3):",
+                                    AspectRatioMode::Ratio1x1 => "Lock Window Aspect Ratio (1:1):",
+                                    AspectRatioMode::Ratio9x16 => "Lock Window Aspect Ratio (9:16):",
+                                    AspectRatioMode::Ratio21x9 => "Lock Window Aspect Ratio (21:9):",
+                                },
+                                "Maintains the active Aspect Ratio proportions during manual window resize",
                                 self.keep_aspect_ratio,
                                 Message::ToggleKeepAspectRatio,
                             ),

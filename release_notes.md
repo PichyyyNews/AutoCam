@@ -1,22 +1,19 @@
-### 🚀 AutoCam v0.0.18: Modern Desktop Settings & Full UI/UX Customization
+### 🚀 AutoCam v0.0.19: Aspect Ratio Framing & Adaptive / Crop / Stretch Scaling
 
-AutoCam v0.0.18 delivers a major settings overhaul featuring a desktop-class sidebar navigation layout, distinct Basic vs Advance camera controls, customizable toolbar button visibility, Dark/Light/System themes, 7 custom accent color palettes, and interface typography scaling.
+AutoCam v0.0.19 introduces full control over camera framing, aspect ratio presets, and resize scaling behavior across both the live viewport and recorded/captured outputs.
 
-#### 🔧 What's New & Upgraded in v0.0.18:
-- **Desktop Sidebar Navigation**: Redesigned settings window with smooth pill sidebar tabs (`General`, `Application`, `Appearance`, `Shortcuts`, `Notifications`, `Storage & Data`, `About`), perfectly matching modern macOS and professional application standards.
-- **Basic vs Advance (Pro) Mode**:
-  - **Basic Mode**: Quick controls for Camera Device, Resolution (720p/1080p), Mirror, Rotation, Zoom, Composition Grid, and Auto Exposure/WB.
-  - **Advance (Pro) Mode**: High-Speed Shutter Sync, Anti-Flicker (50Hz/60Hz), Manual Kelvin White Balance with Presets, EV Bias, ISO Gain, Curves (Brightness/Contrast/Saturation), Creative Picture Profiles, CAS Adaptive Sharpening, Focus Peaking, Face HUD, 60 FPS Interpolation, TNR Denoise, and OBS Virtual Camera routing.
-- **View & Window Customization**:
-  - **Toolbar Button Visibility**: Enable or disable any action button (Snapshot, Record, Flip, Freeze, Rotate, Zoom, Focus, EV, Grid, Face HUD, Fullscreen, Gallery Strip, Settings) for a completely clean, minimalist workspace.
-  - **Window Controls**: Always-on-top toggle, 16:9 aspect ratio locking, and real-time Telemetry HUD overlay.
-- **Appearance & Theming**:
-  - **Theme Modes**: Dark (Studio Zinc), Light (Clean Crisp White), and System Match.
-  - **Accent Highlight Palette**: 7 curated colors (Neutral Zinc, Studio Blue, Emerald Green, Sunset Amber, Crimson Rose, Electric Violet, Cyber Cyan).
-  - **UI & Typography Scale**: Compact (90%), Standard (100%), and Large (115%).
-- **Notifications & Audio Feedback**:
-  - Configurable toast alerts & duration (1s, 2s, 3s, 5s), camera shutter sound feedback, and microphone selector.
-- **Persistent SQLite Storage**: All layout, theme, button visibility, and camera preferences persist across app restarts.
+#### 🔧 What's New in v0.0.19:
+- **Scaling / Fit Modes**:
+  - **Adaptive (Fit)**: Preserves the full camera sensor frame with clean letterbox/pillarbox framing when resizing or changing aspect ratios.
+  - **Crop (Fill)**: Center-crops the image to fill the target aspect ratio or window without distortion.
+  - **Stretch**: Stretches the image to fill the target frame/viewport.
+- **Aspect Ratio Presets**:
+  - Switch instantly between **Native**, **16:9** (Widescreen), **4:3** (Classic), **1:1** (Square), **9:16** (Vertical / Reels), and **21:9** (Ultrawide).
+- **Output & Preview Control**:
+  - **Apply to Output + Preview** or **Preview Only**: Choose whether Aspect Ratio & Scaling affect Snapshots, Video Recordings, and OBS Virtual Camera, or only the preview viewport.
+  - **Dynamic Lock Window Aspect Ratio & Snap Window**: Lock window resizing to the active aspect ratio or click **Snap Window** to resize the window cleanly to match.
+- **Main Toolbar Quick Buttons & Customization**:
+  - Added dedicated **Scaling / Fit Mode** and **Aspect Ratio** quick-cycle buttons to the main toolbar, both toggleable in **Settings → Application**.
 
 ---
 

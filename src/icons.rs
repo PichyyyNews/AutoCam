@@ -249,3 +249,16 @@ pub const ICON_INFO: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="
   <path d="M12 16v-4"/>
   <path d="M12 8h.01"/>
 </svg>"#;
+
+pub const ICON_SCALING: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/>
+  <path d="M14 15H9v-5"/>
+  <path d="M16 3h5v5"/>
+  <path d="M21 3 9 15"/>
+</svg>"#;
+
+pub const ICON_ASPECT_RATIO: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <rect width="20" height="14" x="2" y="5" rx="2"/>
+  <path d="M7 15v-2a2 2 0 0 1 2-2h2"/>
+  <path d="M17 9v2a2 2 0 0 1-2 2h-2"/>
+</svg>"#;
