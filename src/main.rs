@@ -3626,9 +3626,26 @@ impl AutoCamApp {
         .style(theme::controls_panel_style)
         .width(Fill);
 
-        let content = column![title_bar, video_viewport, toolbar,]
+        let top_h = if win_w < 620.0 { 35.0 } else { 38.0 };
+        let bot_h = if win_w < 680.0 { 36.0 } else { 40.0 };
+        let content = stack![
+            column![
+                Space::new().height(Length::Fixed(top_h)),
+                video_viewport,
+                Space::new().height(Length::Fixed(bot_h)),
+            ]
             .width(Fill)
-            .height(Fill);
+            .height(Fill),
+            column![
+                title_bar,
+                Space::new().height(Fill),
+                toolbar,
+            ]
+            .width(Fill)
+            .height(Fill),
+        ]
+        .width(Fill)
+        .height(Fill);
 
         let root = container(content)
             .style(theme::root_window_style)
