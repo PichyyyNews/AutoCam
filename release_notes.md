@@ -1,16 +1,12 @@
-### 🚀 AutoCam v0.0.20: Responsive Title Bar & Adaptive Toolbar
+### 🚀 AutoCam v0.0.21: Viewport Clipping Fix for Crop Mode & Responsive Chrome
 
-AutoCam v0.0.20 upgrades the main window layout to be fully responsive at any window size — from wide desktop monitors down to compact `4:3`, `1:1`, or `9:16` portrait windows.
+AutoCam v0.0.21 fixes a rendering issue where `Crop (Fill)` (`ContentFit::Cover`) could overflow the video viewport and paint over the top title bar and bottom toolbar when resizing the window.
 
-#### 🔧 What's New in v0.0.20:
-- **Single-Line Device Pickers (No More Text Wrapping)**:
-  - Camera and Microphone dropdowns cleanly truncate long device names (e.g. `Microphone (NVIDIA…`) so labels never wrap onto two lines or collide with dropdown arrows.
-- **Responsive Top Title Bar**:
-  - Dynamically adapts spacing, picker widths, and secondary elements (`AutoCam` title text, dividers, microphone picker) as the window narrows.
-  - Window controls (**PiP**, **Minimize**, **Maximize**, **Close**) always stay pinned to the right edge and never clip off-screen.
-- **Responsive Icon-First Bottom Toolbar**:
-  - Automatically switches text-plus-icon buttons (**Rotate**, **Zoom**, **Scaling / Fit Mode**, **Aspect Ratio**) to compact icon-only buttons with full descriptive tooltips when the window shrinks.
-  - Automatically wraps toolbar buttons cleanly onto two centered rows on narrow portrait windows (`< 540px`) so every control remains accessible.
+#### 🔧 What's Fixed in v0.0.21:
+- **Strict Viewport Clipping (`.clip(true)`)**:
+  - The main camera viewport now strictly clips its contents to its exact layout bounds, preventing zoomed/cropped video frames from bleeding over the top title bar or bottom toolbar.
+- **Accurate 2-Row Toolbar Chrome Calculation**:
+  - Updated `SnapWindowToAspect` and `Lock Window Aspect Ratio` height math to account for the 2-row wrapped toolbar when window width is below `540px`.
 
 ---
 

@@ -2431,13 +2431,13 @@ impl AutoCamApp {
                             16.0 / 9.0
                         }
                     });
-                    let chrome_h = 80.0;
                     let target_w = if ratio < 1.0 {
                         // Portrait (e.g. 9:16): keep comfortable height ~720px and derive width
-                        ((720.0 - chrome_h) * ratio).clamp(320.0, 960.0)
+                        ((720.0 - 112.0) * ratio).clamp(320.0, 960.0)
                     } else {
                         self.main_window_size.width.clamp(560.0, 1280.0)
                     };
+                    let chrome_h = if target_w < 540.0 { 112.0 } else { 80.0 };
                     let target_h = (target_w / ratio + chrome_h).clamp(300.0, 960.0);
                     self.main_window_size = iced::Size::new(target_w, target_h);
                     window::resize(id, self.main_window_size)
@@ -2457,7 +2457,7 @@ impl AutoCamApp {
                                 16.0 / 9.0
                             }
                         });
-                        let chrome_h = 80.0;
+                        let chrome_h = if size.width < 540.0 { 112.0 } else { 80.0 };
                         let target_h = (size.width / ratio + chrome_h).max(260.0);
                         if (size.height - target_h).abs() > 4.0 {
                             return window::resize(id, iced::Size::new(size.width, target_h));
@@ -2665,7 +2665,8 @@ impl AutoCamApp {
             if !self.apply_aspect_to_output {
                 if let Some(target_r) = self.aspect_ratio.ratio() {
                     let avail_w = self.main_window_size.width.max(320.0);
-                    let avail_h = (self.main_window_size.height - 80.0).max(200.0);
+                    let chrome_h = if self.main_window_size.width < 540.0 { 112.0 } else { 80.0 };
+                    let avail_h = (self.main_window_size.height - chrome_h).max(200.0);
                     let (box_w, box_h) = if avail_w / avail_h > target_r {
                         (Length::Fixed((avail_h * target_r).max(100.0)), Fill)
                     } else {
@@ -2959,7 +2960,8 @@ impl AutoCamApp {
         let video_viewport = container(viewport_stack)
             .style(theme::video_viewport_style)
             .width(Fill)
-            .height(Fill);
+            .height(Fill)
+            .clip(true);
 
         // 3. Bottom Controls Toolbar
         // 3.1 Bottom-Left Record Video Button
