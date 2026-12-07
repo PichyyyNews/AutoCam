@@ -2264,13 +2264,18 @@ impl AutoCamApp {
                 self.is_pip = !self.is_pip;
                 if let Some(id) = self.main_window_id {
                     if self.is_pip {
+                        let pip_size = self.pip_size_for_aspect();
                         Task::batch(vec![
-                            window::resize(id, iced::Size::new(384.0, 216.0)),
+                            window::resize(id, pip_size),
                             window::set_level(id, window::Level::AlwaysOnTop),
                         ])
                     } else {
+                        let restore_size = iced::Size::new(
+                            self.main_window_size.width.max(640.0),
+                            self.main_window_size.height.max(420.0),
+                        );
                         Task::batch(vec![
-                            window::resize(id, iced::Size::new(960.0, 600.0)),
+                            window::resize(id, restore_size),
                             window::set_level(id, window::Level::Normal),
                         ])
                     }
@@ -2473,6 +2478,11 @@ impl AutoCamApp {
                 if self.notification_config.enable_toast {
                     self.snapshot_toast = Some((format!("Aspect Ratio: {}", next.label()), Instant::now()));
                 }
+                if self.is_pip {
+                    if let Some(id) = self.main_window_id {
+                        return window::resize(id, self.pip_size_for_aspect());
+                    }
+                }
                 Task::none()
             }
 
@@ -2481,6 +2491,11 @@ impl AutoCamApp {
                 db::set("aspect_ratio", ar.as_str());
                 if let Some(ref mgr) = self.camera_manager {
                     mgr.send(CameraControl::SetAspectRatio(ar));
+                }
+                if self.is_pip {
+                    if let Some(id) = self.main_window_id {
+                        return window::resize(id, self.pip_size_for_aspect());
+                    }
                 }
                 Task::none()
             }
@@ -2522,7 +2537,9 @@ impl AutoCamApp {
                 if Some(id) == self.settings_window_id {
                     self.settings_window_size = size;
                 } else if Some(id) == self.main_window_id {
-                    self.main_window_size = size;
+                    if !self.is_pip {
+                        self.main_window_size = size;
+                    }
                     if size.width >= 780.0 {
                         self.active_toolbar_popover = ToolbarPopover::None;
                     }
@@ -5930,10 +5947,44 @@ impl AutoCamApp {
     }
 
     /// Picture-in-Picture Mode: Compact, borderless, AlwaysOnTop.
+    fn pip_size_for_aspect(&self) -> iced::Size {
+        let ratio = self.aspect_ratio.ratio().unwrap_or_else(|| {
+            if let Some(ref f) = self.latest_frame {
+                if f.height > 0 { f.width as f32 / f.height as f32 } else { 16.0 / 9.0 }
+            } else {
+                16.0 / 9.0
+            }
+        });
+        if ratio >= 1.0 {
+            let h = if ratio > 2.0 {
+                180.0
+            } else if ratio > 1.5 {
+                216.0
+            } else if ratio > 1.15 {
+                240.0
+            } else {
+                280.0
+            };
+            iced::Size::new((h * ratio).round().max(200.0), h)
+        } else {
+            let w = 220.0;
+            iced::Size::new(w, (w / ratio).round().clamp(240.0, 460.0))
+        }
+    }
+
     fn view_pip(&self, window_id: window::Id) -> Element<'_, Message> {
+        let pip_fit = if self.aspect_ratio != AspectRatioMode::Native && self.apply_aspect_to_output {
+            ContentFit::Contain
+        } else {
+            match self.fit_mode {
+                FitMode::Adaptive => ContentFit::Contain,
+                FitMode::Crop => ContentFit::Cover,
+                FitMode::Stretch => ContentFit::Fill,
+            }
+        };
         let video_content: Element<'_, Message> = if let Some(ref handle) = self.image_handle {
             image(handle)
-                .content_fit(ContentFit::Contain)
+                .content_fit(pip_fit)
                 .width(Fill)
                 .height(Fill)
                 .into()
@@ -6017,7 +6068,8 @@ impl AutoCamApp {
             container(pip_stack)
                 .style(theme::root_window_style)
                 .width(Fill)
-                .height(Fill),
+                .height(Fill)
+                .clip(true),
         )
         .on_enter(Message::PipMouseEnter)
         .on_exit(Message::PipMouseExit)
