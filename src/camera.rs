@@ -587,33 +587,60 @@ fn run_realtime_camera_pipeline(
             let mut current_dev = initial_device;
             let mut current_res = initial_res;
             let mut camera = open_camera(current_dev, current_res);
+            let mut consecutive_errors: u32 = 0;
 
             while is_running_capture.load(Ordering::Relaxed) {
                 // Check if device or resolution needs to switch
                 while let Ok((new_dev, new_res)) = dev_rx.try_recv() {
                     current_dev = new_dev;
                     current_res = new_res;
+                    let old_cam = camera.take();
+                    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(old_cam)));
                     camera = open_camera(current_dev, current_res);
+                    consecutive_errors = 0;
                 }
 
                 if let Some(ref mut cam) = camera {
-                    match cam.frame() {
-                        Ok(raw_buf) => {
-                            {
-                                let mut slot = latest_raw_in.lock().unwrap();
+                    let frame_res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| cam.frame()));
+                    match frame_res {
+                        Ok(Ok(raw_buf)) => {
+                            consecutive_errors = 0;
+                            if let Ok(mut slot) = latest_raw_in.lock() {
                                 *slot = Some(raw_buf);
+                            } else if let Err(poisoned) = latest_raw_in.lock() {
+                                *poisoned.into_inner() = Some(raw_buf);
                             }
                             frame_condvar_in.notify_one();
                         }
+                        Ok(Err(_)) => {
+                            consecutive_errors += 1;
+                            if consecutive_errors >= 12 {
+                                // Camera likely unplugged or driver stalled: safely drop and wait for reconnect
+                                let old_cam = camera.take();
+                                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(old_cam)));
+                                consecutive_errors = 0;
+                                thread::sleep(Duration::from_millis(500));
+                            } else {
+                                thread::sleep(Duration::from_millis(10));
+                            }
+                        }
                         Err(_) => {
-                            thread::sleep(Duration::from_millis(5));
+                            // Caught panic inside nokhwa/driver on disconnect: drop camera safely
+                            let old_cam = camera.take();
+                            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(old_cam)));
+                            consecutive_errors = 0;
+                            thread::sleep(Duration::from_millis(500));
                         }
                     }
                 } else {
-                    thread::sleep(Duration::from_millis(250));
-                    camera = open_camera(current_dev, current_res);
+                    thread::sleep(Duration::from_millis(500));
+                    if is_running_capture.load(Ordering::Relaxed) {
+                        camera = open_camera(current_dev, current_res);
+                    }
                 }
             }
+            let old_cam = camera.take();
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(old_cam)));
         })
         .expect("Failed to spawn camera ingest thread");
 
@@ -652,9 +679,9 @@ fn run_realtime_camera_pipeline(
             while is_running_processor.load(Ordering::Relaxed) {
                 // Wait for the newest hardware frame
                 let raw_buffer = {
-                    let mut slot = latest_raw_frame.lock().unwrap();
+                    let mut slot = latest_raw_frame.lock().unwrap_or_else(|e| e.into_inner());
                     while slot.is_none() && is_running_processor.load(Ordering::Relaxed) {
-                        slot = frame_condvar.wait(slot).unwrap();
+                        slot = frame_condvar.wait(slot).unwrap_or_else(|e| e.into_inner());
                     }
                     slot.take()
                 };
@@ -665,7 +692,7 @@ fn run_realtime_camera_pipeline(
                 };
 
                 let cfg = {
-                    config_processor.read().unwrap().clone()
+                    config_processor.read().unwrap_or_else(|e| e.into_inner()).clone()
                 };
 
                 if cfg.is_frozen {
@@ -907,7 +934,7 @@ fn run_realtime_camera_pipeline(
 
     while is_running.load(Ordering::Relaxed) {
         if let Ok(cmd) = cmd_rx.recv() {
-            let mut c = config.write().unwrap();
+            let mut c = config.write().unwrap_or_else(|e| e.into_inner());
             match cmd {
                 CameraControl::SwitchDevice(new_dev) => {
                     current_dev = new_dev;

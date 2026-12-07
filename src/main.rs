@@ -1555,11 +1555,48 @@ impl AutoCamApp {
                     || devices
                         .iter()
                         .zip(&self.available_devices)
-                        .any(|(a, b)| a.index != b.index);
+                        .any(|(a, b)| a.index != b.index || a.name != b.name);
 
                 if diff {
                     self.available_devices = devices;
-                    if self.selected_device.is_none() && !self.available_devices.is_empty() {
+
+                    // Check if the currently active camera was unplugged
+                    let active_still_present = self.selected_device.as_ref().map_or(false, |cur| {
+                        self.available_devices
+                            .iter()
+                            .any(|d| d.index == cur.index && d.name == cur.name)
+                    });
+
+                    if self.selected_device.is_some() && !active_still_present {
+                        // Gracefully stop & save any in-progress recording before clearing feed
+                        if self.is_recording {
+                            self.is_recording = false;
+                            self.recording_start_time = None;
+                            if let Some(rec) = self.video_recorder.take() {
+                                let _ = rec.stop();
+                            }
+                            self.refresh_media_items();
+                        }
+
+                        if !self.available_devices.is_empty() {
+                            let dev = self.available_devices[0].clone();
+                            if self.notification_config.enable_toast {
+                                self.snapshot_toast = Some((
+                                    format!("Camera disconnected — switched to {}", dev.name),
+                                    Instant::now(),
+                                ));
+                            }
+                            return self.update(Message::DeviceSelected(dev));
+                        } else {
+                            self.selected_device = None;
+                            self.image_handle = None;
+                            self.is_loading_camera = false;
+                            self.status_text = "Camera disconnected — waiting for reconnect...".to_string();
+                            if self.notification_config.enable_toast {
+                                self.snapshot_toast = Some(("Camera disconnected".to_string(), Instant::now()));
+                            }
+                        }
+                    } else if self.selected_device.is_none() && !self.available_devices.is_empty() {
                         let dev = self.available_devices[0].clone();
                         return self.update(Message::DeviceSelected(dev));
                     }
