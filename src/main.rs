@@ -1467,6 +1467,7 @@ impl AutoCamApp {
             }
 
             Message::AudioDeviceSelected(dev) => {
+                IS_DROPDOWN_OPEN.store(false, Ordering::Relaxed);
                 self.selected_audio_device = Some(dev.clone());
                 db::set("audio_device", &dev.name);
                 Task::none()
@@ -1675,6 +1676,7 @@ impl AutoCamApp {
             }
 
             Message::DeviceSelected(dev) => {
+                IS_DROPDOWN_OPEN.store(false, Ordering::Relaxed);
                 self.selected_device = Some(dev.clone());
                 self.is_loading_camera = true;
                 self.status_text = format!("Connecting: {}", dev.name);
