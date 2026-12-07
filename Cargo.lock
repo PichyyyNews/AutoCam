@@ -170,7 +170,7 @@ dependencies = [
 
 [[package]]
 name = "autocam"
-version = "0.0.29"
+version = "0.0.30"
 dependencies = [
  "iced",
  "image",

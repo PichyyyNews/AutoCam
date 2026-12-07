@@ -3399,7 +3399,7 @@ impl AutoCamApp {
         let tooltip_preview: Element<'_, Message> = if let Some(ref item) = self.latest_capture {
             if let Some(ref handle) = item.thumbnail_handle {
                 let img = image(handle)
-                    .content_fit(ContentFit::Cover)
+                    .content_fit(ContentFit::Contain)
                     .width(Length::Fixed(128.0))
                     .height(Length::Fixed(72.0));
 
@@ -3979,7 +3979,7 @@ impl AutoCamApp {
                         MediaKind::Photo => {
                             if let Some(ref handle) = item.thumbnail_handle {
                                 image(handle)
-                                    .content_fit(ContentFit::Cover)
+                                    .content_fit(ContentFit::Contain)
                                     .width(Fill)
                                     .height(Fill)
                                     .into()
@@ -3992,7 +3992,7 @@ impl AutoCamApp {
                         MediaKind::Video => {
                             let video_thumb: Element<'_, Message> = if let Some(ref handle) = item.thumbnail_handle {
                                 image(handle)
-                                    .content_fit(ContentFit::Cover)
+                                    .content_fit(ContentFit::Contain)
                                     .width(Fill)
                                     .height(Fill)
                                     .into()
@@ -4214,7 +4214,8 @@ impl AutoCamApp {
                         container(tile_stack)
                             .style(theme::media_tile_style)
                             .width(Fill)
-                            .height(Length::Fixed(165.0)),
+                            .height(Length::Fixed(165.0))
+                            .clip(true),
                     )
                     .on_enter(Message::MediaHovered(Some(idx)))
                     .on_exit(Message::MediaHovered(None))
@@ -4243,10 +4244,19 @@ impl AutoCamApp {
                 .into()
         };
 
-        let content = column![header, tabs, grid_content]
-            .spacing(0)
+        let content = stack![
+            column![
+                Space::new().height(Length::Fixed(72.0)),
+                grid_content,
+            ]
             .width(Fill)
-            .height(Fill);
+            .height(Fill),
+            column![header, tabs]
+                .spacing(0)
+                .width(Fill),
+        ]
+        .width(Fill)
+        .height(Fill);
 
         let root = container(content)
             .style(theme::root_window_style)
